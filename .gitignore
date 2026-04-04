@@ -1,0 +1,13 @@
+.env
+data/raw/*.csv
+data/raw/*.xlsx
+data/raw/*
+data/processed/*.csv
+
+
+# Ignore all data files
+data/**/*.csv
+data/**/*.xlsx
+
+# BUT, do not ignore the .gitkeep files
+!**/ .gitkeep
