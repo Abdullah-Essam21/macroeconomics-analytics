@@ -1,0 +1,124 @@
+# ---------------------------------------------------------------------------
+# Fiscal indicators (IMF WEO, fiscal-year basis for Egypt).
+#
+# Egypt's fiscal year runs 1 July - 30 June: FY2024 = 2023-07-01..2024-06-30.
+# WEO fiscal indicators for Egypt are published on a fiscal-year basis; the
+# mapping declares calendar_basis: FISCAL_YEAR and year_label: end_year
+# (the year label is the year in which the fiscal year ends).  These series are
+# never joined to calendar-year GDP by year number alone.
+#
+# Sign convention (spec §3.12): GOV_BALANCE_GDP is normalised to
+# positive = surplus, negative = deficit.  IMF net lending/borrowing already
+# uses this convention.
+# ---------------------------------------------------------------------------
+version: 1
+
+indicators:
+  - indicator_code: GOV_REVENUE_GDP
+    label: General Government Revenue (% of GDP)
+    domain: fiscal
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: General government revenue as a percentage of GDP.
+    source_priority:
+      - imf_weo
+      - ministry_finance
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: imf_weo
+        source_series_code: GGR_NGDP
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: FISCAL_YEAR
+        year_label: end_year
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: GOV_EXPENDITURE_GDP
+    label: General Government Expenditure (% of GDP)
+    domain: fiscal
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: General government total expenditure as a percentage of GDP.
+    source_priority:
+      - imf_weo
+      - ministry_finance
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: imf_weo
+        source_series_code: GGX_NGDP
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: FISCAL_YEAR
+        year_label: end_year
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: GOV_BALANCE_GDP
+    label: General Government Balance (% of GDP)
+    domain: fiscal
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: >
+      General government net lending/borrowing as a percentage of GDP.
+      Platform convention: positive = surplus, negative = deficit.
+    source_priority:
+      - ministry_finance
+      - imf_weo
+    validation:
+      min_value: -50
+      max_value: 50
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: imf_weo
+        source_series_code: GGXCNL_NGDP
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: FISCAL_YEAR
+        year_label: end_year
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: PUBLIC_DEBT_GDP
+    label: General Government Gross Debt (% of GDP)
+    domain: fiscal
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: General government gross debt as a percentage of GDP.
+    source_priority:
+      - imf_weo
+    validation:
+      min_value: 0
+      max_value: 300
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: imf_weo
+        source_series_code: GGXWDG_NGDP
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: FISCAL_YEAR
+        year_label: end_year
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined

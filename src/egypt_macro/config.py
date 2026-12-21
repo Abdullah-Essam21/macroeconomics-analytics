@@ -24,10 +24,12 @@ from egypt_macro.periods import FISCAL_YEAR_START_MONTH
 __all__ = [
     "AppConfig",
     "ConfigError",
+    "DerivedSettings",
     "HttpSettings",
     "Paths",
     "PlatformSettings",
     "PublishingSettings",
+    "RealInterestRateSettings",
     "get_env",
     "get_paths",
     "load_app_config",
@@ -348,10 +350,24 @@ class PublishingSettings:
 
 
 @dataclass(frozen=True)
+class RealInterestRateSettings:
+    """Explicit wiring for the primary real-rate derivation (spec §3.12)."""
+
+    nominal_indicator: str = "NOMINAL_INTEREST_RATE"
+    inflation_indicator: str = "CPI_INFLATION"
+
+
+@dataclass(frozen=True)
+class DerivedSettings:
+    real_interest_rate: RealInterestRateSettings = RealInterestRateSettings()
+
+
+@dataclass(frozen=True)
 class AppConfig:
     platform: PlatformSettings
     http: HttpSettings
     publishing: PublishingSettings
+    derived: DerivedSettings = DerivedSettings()
 
 
 def load_app_config(path: str | Path | None = None) -> AppConfig:
@@ -441,4 +457,38 @@ def load_app_config(path: str | Path | None = None) -> AppConfig:
         ),
     )
 
-    return AppConfig(platform=platform, http=http, publishing=publishing)
+    derived_raw = _require_mapping(raw.get("derived", {}), "derived")
+    real_rate_raw = _require_mapping(
+        derived_raw.get("real_interest_rate", {}), "derived.real_interest_rate"
+    )
+    real_rate = RealInterestRateSettings(
+        nominal_indicator=_get_str(
+            real_rate_raw,
+            "nominal_indicator",
+            default="NOMINAL_INTEREST_RATE",
+            section="derived.real_interest_rate",
+        ),
+        inflation_indicator=_get_str(
+            real_rate_raw,
+            "inflation_indicator",
+            default="CPI_INFLATION",
+            section="derived.real_interest_rate",
+        ),
+    )
+    if real_rate.nominal_indicator == real_rate.inflation_indicator:
+        raise ConfigError(
+            "derived.real_interest_rate nominal and inflation indicators must differ"
+        )
+    formula = real_rate_raw.get("formula", "nominal_minus_inflation")
+    if formula != "nominal_minus_inflation":
+        raise ConfigError(
+            "derived.real_interest_rate.formula must be 'nominal_minus_inflation' "
+            "(primary definition: nominal interest rate - inflation)"
+        )
+
+    return AppConfig(
+        platform=platform,
+        http=http,
+        publishing=publishing,
+        derived=DerivedSettings(real_interest_rate=real_rate),
+    )

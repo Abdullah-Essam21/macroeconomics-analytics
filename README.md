@@ -17,7 +17,7 @@ SQL runner. No dbt, no distributed infrastructure, no fragile PDF/HTML scraping 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Foundation, scope, architecture, core primitives | ✅ Complete |
-| 2 | Source catalog, precedence, fiscal-year alignment, indicator YAML, adapters | ⏳ Planned |
+| 2 | Source catalog, precedence, fiscal-year alignment, indicator YAML, adapters | ✅ Complete |
 | 3 | Medallion schemas, DuckDB DDL, atomic publish, KPI engine | ⏳ Planned |
 | 4 | Data quality, revisions, coverage badges, edge cases | ⏳ Planned |
 | 5 | Streamlit UX, pure-SQL runner CLI, roadmap & acceptance checklist | ⏳ Planned |
@@ -88,7 +88,10 @@ These rules are enforced in code and tests, not just convention:
 ## Repository layout
 
 ```text
-├── config/                 # app.yaml (+ sources.yaml and indicators/ in Phase 2)
+├── config/
+│   ├── app.yaml            # platform/platform/http/publishing/derived settings
+│   ├── sources.yaml        # source catalog, conflict policy, file-drop specs
+│   └── indicators/         # indicator universe, precedence, mappings, formulas
 ├── src/egypt_macro/
 │   ├── config.py           # project root, paths, env loading, typed settings
 │   ├── periods.py          # canonical period arithmetic (fiscal/calendar)
@@ -96,7 +99,9 @@ These rules are enforced in code and tests, not just convention:
 │   ├── io.py               # atomic writes, directory-based Parquet datasets
 │   ├── http.py             # polite HTTP client (UA, rate limit, retry, checksum)
 │   ├── log.py              # UTC logging under the egypt_macro namespace
-│   ├── adapters/           # source adapters (Phase 2)
+│   ├── catalog.py          # source + indicator catalogs, precedence, validation
+│   ├── align.py            # fiscal-year alignment and explicit aggregation rules
+│   ├── adapters/           # base contract, snapshot store, WDI/WEO/IFS/FRED/file-drop
 │   ├── pipeline/           # ingest / transform / validate / publish (Phase 3+)
 │   ├── dq/                 # checks and revisions (Phase 4)
 │   └── cli.py              # python -m egypt_macro.cli (Phase 5)
@@ -154,11 +159,40 @@ month(2024, 12)                                 # 2024-12-01 .. 2024-12-31  labe
 `parse_period("2024")` yields a *calendar* year; a fiscal year must be requested
 explicitly (`basis=FISCAL_YEAR` or the `FY2024` form). Nothing is inferred silently.
 
+## Indicator universe and alignment
+
+`config/indicators/*.yaml` defines the 20-indicator MVP universe with a single
+indicator-specific `source_priority` per indicator. `silver.source_precedence` is
+generated from those lists (`IndicatorCatalog.precedence_rows()`), so losing
+sources are never discarded. Cross-file validation rejects unknown sources,
+duplicate codes, invalid frequency/basis pairs, formula cycles, unit-incompatible
+formulas, and mismatched real-interest-rate wiring; missing coverage (for example
+the not-yet-connected `FOREIGN_RESERVES_USD`) is reported as a warning.
+
+`egypt_macro.align.aggregate_to_annual()` rolls monthly/quarterly observations into
+calendar or Egypt fiscal years using an explicit rule (`SUM`, `AVERAGE`,
+`PERIOD_END`, `FIRST`). Incomplete years produce `MISSING_SOURCE` with `value=None`
+rather than partial sums, `SUM` is refused for rates/ratios/stocks, and
+`SOURCE_DEFINED` yields `AGGREGATION_NOT_DEFINED`. `year_to_period()` maps source
+year labels onto canonical periods (including fiscal `start_year` labels).
+
+Source adapters (`world_bank`, `imf` for WEO and IFS, `fred`, `file_drop`) follow
+the contract in `adapters/base.py`: discover → fetch → immutable content-addressed
+snapshot (`data/bronze/snapshots/<source_id>/<sha256><ext>` plus a metadata
+sidecar under `metadata/source_registry/snapshots/`) → parse → normalize into
+`NormalizedObservation` candidates. Numeric coercion explicitly handles
+Arabic-Indic/Persian digits, thousands/decimal separators, accounting negatives,
+and missing tokens; missing values stay missing with an explicit missingness code.
+FRED credentials are read from `FRED_API_KEY`, never logged, and redacted from
+snapshot metadata. CSV and XLSX manual file drops support bilingual column aliases,
+configurable header rows, sheets, and fiscal-year labels; file-drop specs are
+disabled templates until real files are placed in `data/incoming/<source_id>/`.
+
 ## Data sources and licensing
 
 Tier 1 automated sources: World Bank WDI, IMF WEO, IMF IFS/DataMapper, FRED.
 Tier 2/3 pluggable or file-drop sources: Central Bank of Egypt, CAPMAS, Ministry
-of Finance, BIS, UN Comtrade (Phase 2). Every adapter records source URL,
+of Finance, BIS, UN Comtrade. Every adapter records source URL,
 retrieval timestamp, license/terms URL where known, attribution requirements,
 redistribution status, and raw snapshot checksum. Public accessibility is not
 treated as unrestricted redistribution. No API key is ever committed.

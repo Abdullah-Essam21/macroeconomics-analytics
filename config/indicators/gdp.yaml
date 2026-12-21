@@ -1,0 +1,156 @@
+# ---------------------------------------------------------------------------
+# Growth and demographics indicators (spec §2.4, §2.6).
+#
+# `source_priority` is the indicator-specific precedence used to build
+# silver.source_precedence (first = preferred).  Losing sources are preserved.
+#
+# Mapping fields:
+#   source_id           source in config/sources.yaml
+#   source_series_code  native series identifier
+#   source_unit         unit as published by the source (preserved verbatim)
+#   source_frequency    frequency as published (monthly -> annual requires
+#                       an explicit indicator aggregation rule)
+#   calendar_basis      period basis the source year refers to
+#   transform           identity | {kind: scale, factor: ...} | sign_flip |
+#                       percent_to_ratio | ratio_to_percent
+#   forecast_policy     none | weo_projection
+#   annual_convention   what the source's annual value means:
+#                       source_defined | average | year_end | sum | period_end
+#   year_label          end_year (default) | start_year (fiscal labels only)
+# ---------------------------------------------------------------------------
+version: 1
+
+indicators:
+  - indicator_code: GDP_REAL_GROWTH
+    label: Real GDP Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual growth rate of real GDP at constant prices.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    aggregation:
+      monthly_to_annual: average
+    validation:
+      min_value: -50
+      max_value: 100
+      max_abs_yoy_jump: 50
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.MKTP.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+      - source_id: imf_weo
+        source_series_code: NGDP_RPCH
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: GDP_CURRENT_USD
+    label: GDP (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross domestic product at current market prices, in US dollars.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+      - fred
+    aggregation:
+      monthly_to_annual: sum
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.MKTP.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+      - source_id: imf_weo
+        source_series_code: NGDPD
+        source_unit: USD_bn
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform:
+          kind: scale
+          factor: 1000000000
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+      - source_id: fred
+        source_series_code: MKTGDPEGA646NWDB
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: POPULATION
+    label: Population
+    domain: demographics
+    frequency: annual
+    unit: persons
+    semantic_type: stock
+    description: Total population, mid-year estimates.
+    source_priority:
+      - world_bank_wdi
+      - capmas
+      - imf_weo
+    aggregation:
+      monthly_to_annual: period_end
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.POP.TOTL
+        source_unit: persons
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+      - source_id: imf_weo
+        source_series_code: LP
+        source_unit: millions
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform:
+          kind: scale
+          factor: 1000000
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: GDP_PER_CAPITA_USD
+    label: GDP per Capita
+    domain: growth
+    frequency: annual
+    unit: USD_per_person
+    semantic_type: derived
+    description: GDP at current US dollars divided by total population.
+    formula: GDP_CURRENT_USD / POPULATION
+    source_priority: []
+    presentation:
+      decimals: 0
+      higher_is_worse: false

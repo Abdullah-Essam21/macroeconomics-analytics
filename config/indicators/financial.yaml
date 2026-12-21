@@ -1,0 +1,87 @@
+# ---------------------------------------------------------------------------
+# Financial indicators.
+#
+# NOMINAL_INTEREST_RATE is the configurable nominal leg of the primary real
+# rate definition (config/app.yaml `derived.real_interest_rate`):
+#     REAL_INTEREST_RATE = NOMINAL_INTEREST_RATE - CPI_INFLATION
+# Both legs carry role_for_real_rate: true so catalog validation can verify
+# the wiring.
+# ---------------------------------------------------------------------------
+version: 1
+
+indicators:
+  - indicator_code: NOMINAL_INTEREST_RATE
+    label: Nominal Interest Rate
+    domain: financial
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: >
+      Annual nominal policy/policy-proxy interest rate (percent per year).
+      Used as the nominal leg of the real interest rate.
+    role_for_real_rate: true
+    source_priority:
+      - cbe
+      - imf_ifs
+      - fred
+    aggregation:
+      monthly_to_annual: average
+    validation:
+      min_value: 0
+      max_value: 60
+    presentation:
+      decimals: 2
+      higher_is_worse: true
+    mappings:
+      - source_id: imf_ifs
+        source_series_code: A.EG.FPOLM_PA
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: average
+
+  - indicator_code: REAL_INTEREST_RATE
+    label: Real Interest Rate (Nominal minus Inflation)
+    domain: financial
+    frequency: annual
+    unit: percent
+    semantic_type: derived
+    description: >
+      Primary real interest rate definition: nominal interest rate minus
+      inflation, in percentage points. Distinct from the exact ex-post
+      Fisher-style rate, which is labelled separately in the dashboard.
+    formula: NOMINAL_INTEREST_RATE - CPI_INFLATION
+    source_priority: []
+    validation:
+      min_value: -50
+      max_value: 50
+    presentation:
+      decimals: 2
+      higher_is_worse: true
+
+  - indicator_code: MONEY_BROAD_GDP
+    label: Broad Money (% of GDP)
+    domain: financial
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Broad money as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 300
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FM.LBL.BMNY.GD.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined

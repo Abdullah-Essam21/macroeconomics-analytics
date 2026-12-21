@@ -32,3 +32,10 @@ publishing:
   schema_version: 1
   # Number of versioned DuckDB files kept before retention cleanup.
   keep_published_versions: 5
+
+# Explicit wiring for derived indicators (spec §3.12).
+derived:
+  real_interest_rate:
+    nominal_indicator: NOMINAL_INTEREST_RATE
+    inflation_indicator: CPI_INFLATION
+    formula: nominal_minus_inflation

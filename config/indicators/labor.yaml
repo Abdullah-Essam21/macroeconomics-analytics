@@ -1,0 +1,44 @@
+# ---------------------------------------------------------------------------
+# Labor market indicators.
+# ---------------------------------------------------------------------------
+version: 1
+
+indicators:
+  - indicator_code: UNEMPLOYMENT_RATE
+    label: Unemployment Rate
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: >
+      Total unemployment rate (percent of labor force), ILO modelled estimate
+      from WDI or WEO as configured.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    aggregation:
+      monthly_to_annual: average
+    validation:
+      min_value: 0
+      max_value: 60
+      max_abs_yoy_jump: 25
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.UEM.TOTL.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+      - source_id: imf_weo
+        source_series_code: LUR
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined

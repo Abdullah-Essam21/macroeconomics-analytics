@@ -1,0 +1,195 @@
+# ---------------------------------------------------------------------------
+# External sector indicators.
+# ---------------------------------------------------------------------------
+version: 1
+
+indicators:
+  - indicator_code: EXCHANGE_RATE_EGP_USD
+    label: Egyptian Pound per US Dollar
+    domain: external
+    frequency: annual
+    unit: EGP_per_USD
+    semantic_type: rate
+    description: >
+      Annual Egyptian pounds per US dollar. Annual values are either the
+      source-defined annual average or year-end rate; the mapping's
+      annual_convention records which one. Average and year-end series must
+      never be silently mixed.
+    source_priority:
+      - cbe
+      - imf_ifs
+      - fred
+    aggregation:
+      monthly_to_annual: average
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: imf_ifs
+        source_series_code: A.EG.ENDA_XDC_USD_RATE
+        source_unit: EGP_per_USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: average
+
+  - indicator_code: FOREIGN_RESERVES_USD
+    label: Official Foreign Exchange Reserves
+    domain: external
+    frequency: monthly
+    unit: USD
+    semantic_type: stock
+    description: Official reserve assets in US dollars, end of period.
+    source_priority:
+      - cbe
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings: []
+
+  - indicator_code: EXPORTS_USD
+    label: Exports of Goods and Services
+    domain: external
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Exports of goods and services in current US dollars.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    aggregation:
+      monthly_to_annual: sum
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.EXP.GNFS.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: IMPORTS_USD
+    label: Imports of Goods and Services
+    domain: external
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Imports of goods and services in current US dollars.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    aggregation:
+      monthly_to_annual: sum
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.IMP.GNFS.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: CURRENT_ACCOUNT_GDP
+    label: Current Account Balance (% of GDP)
+    domain: external
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Current account balance as a percentage of GDP.
+    source_priority:
+      - imf_weo
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 50
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: imf_weo
+        source_series_code: BCA_NGDPD
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+      - source_id: world_bank_wdi
+        source_series_code: BN.CAB.XOKA.GD.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: FDI_NET_INFLOW_USD
+    label: Foreign Direct Investment, Net Inflows
+    domain: external
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Foreign direct investment net inflows in current US dollars.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    aggregation:
+      monthly_to_annual: sum
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: BX.KLT.DINV.CD.WD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: REMITTANCES_USD
+    label: Personal Remittances Received
+    domain: external
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Personal remittances received in current US dollars.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    aggregation:
+      monthly_to_annual: sum
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: BX.TRF.PWKR.CD.DT
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined

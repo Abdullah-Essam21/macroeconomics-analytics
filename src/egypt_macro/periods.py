@@ -37,10 +37,12 @@ __all__ = [
     "Frequency",
     "Period",
     "PeriodError",
+    "allowed_bases",
     "annual",
     "enumerate_periods",
     "fiscal_year_of",
     "format_period",
+    "is_valid_frequency_basis",
     "month",
     "next_period",
     "parse_period",
@@ -167,6 +169,19 @@ _ALLOWED_BASES: Mapping[Frequency, frozenset[CalendarBasis]] = {
     ),
     Frequency.ANNUAL: frozenset({CalendarBasis.CALENDAR_YEAR, CalendarBasis.FISCAL_YEAR}),
 }
+
+
+def allowed_bases(freq: Frequency | str) -> frozenset[CalendarBasis]:
+    """Return the calendar bases that are valid for ``freq``."""
+    return _ALLOWED_BASES[Frequency.parse(freq)]
+
+
+def is_valid_frequency_basis(freq: Frequency | str, basis: CalendarBasis | str) -> bool:
+    """Return ``True`` if ``basis`` can describe a period of frequency ``freq``."""
+    try:
+        return CalendarBasis.parse(basis) in _ALLOWED_BASES[Frequency.parse(freq)]
+    except PeriodError:
+        return False
 
 
 # ---------------------------------------------------------------------------

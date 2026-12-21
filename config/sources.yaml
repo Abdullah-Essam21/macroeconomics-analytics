@@ -1,0 +1,267 @@
+# ---------------------------------------------------------------------------
+# Source catalog (spec §2.1, §2.5).
+#
+# Every source records its adapter, tier, access settings, and licensing /
+# attribution metadata (spec §1.9).  Public accessibility is NOT treated as
+# unrestricted redistribution: `redistribution` is one of ALLOWED,
+# ALLOWED_WITH_ATTRIBUTION, RESTRICTED, UNKNOWN.
+#
+# Indicator-specific precedence lives with the indicators in
+# config/indicators/*.yaml (`source_priority`).  `silver.source_precedence` is
+# generated from those lists, so there is a single source of truth.
+# ---------------------------------------------------------------------------
+version: 1
+
+# Rules for surfacing disagreement between sources (spec §2.2).
+# Losing observations are never deleted; conflicts beyond tolerance are
+# emitted to DQ with status REVIEW.
+conflict_policy:
+  numeric:
+    absolute_tolerance: 0.000001
+    relative_tolerance: 0.005
+  status: REVIEW
+
+sources:
+  # -------------------------------------------------------------------------
+  # Tier 1 - automated APIs
+  # -------------------------------------------------------------------------
+  world_bank_wdi:
+    name: World Bank World Development Indicators
+    tier: 1
+    adapter: world_bank
+    enabled: true
+    country_code: EGY
+    base_url: https://api.worldbank.org/v2/
+    format: json
+    homepage_url: https://data.worldbank.org/
+    license_url: https://datacatalog.worldbank.org/public-licenses
+    terms_url: https://www.worldbank.org/en/about/legal/terms-of-use-for-datasets
+    attribution: "World Bank, World Development Indicators (WDI)"
+    attribution_required: true
+    redistribution: ALLOWED_WITH_ATTRIBUTION
+    rate_limit_per_second: 2
+    retry:
+      attempts: 5
+      backoff_seconds: 1
+    notes: >
+      Annual calendar-year indicators. WDI is the primary source for GDP,
+      population, trade, FDI, remittances and broad money.
+
+  imf_weo:
+    name: IMF World Economic Outlook (DataMapper API)
+    tier: 1
+    adapter: imf
+    enabled: true
+    dataset: WEO
+    country_code: EGY
+    base_url: https://www.imf.org/external/datamapper/api/v1
+    format: json
+    homepage_url: https://www.imf.org/en/Publications/WEO
+    terms_url: https://www.imf.org/external/terms.htm
+    attribution: "International Monetary Fund, World Economic Outlook"
+    attribution_required: true
+    redistribution: UNKNOWN
+    rate_limit_per_second: 1
+    retry:
+      attempts: 5
+      backoff_seconds: 1
+    notes: >
+      Includes historical estimates and projections. Projection years are
+      flagged as forecasts using the mapping's forecast_policy; fiscal-year
+      mappings declare calendar_basis FISCAL_YEAR explicitly.
+
+  imf_ifs:
+    name: IMF International Financial Statistics (SDMX API)
+    tier: 1
+    adapter: imf
+    enabled: true
+    dataset: IFS
+    country_code: EGY
+    base_url: https://dataservices.imf.org/REST/SDMX_JSON.svc
+    format: json
+    homepage_url: https://data.imf.org/
+    terms_url: https://www.imf.org/external/terms.htm
+    attribution: "International Monetary Fund, International Financial Statistics"
+    attribution_required: true
+    redistribution: UNKNOWN
+    rate_limit_per_second: 1
+    retry:
+      attempts: 5
+      backoff_seconds: 1
+    notes: >
+      Supplementary macro-financial and exchange-rate series. Series keys
+      follow the SDMX form FREQ.REF_AREA.INDICATOR (e.g. A.EG.ENDA_XDC_USD_RATE).
+
+  fred:
+    name: Federal Reserve Economic Data (FRED)
+    tier: 1
+    adapter: fred
+    enabled: true
+    base_url: https://api.stlouisfed.org/fred
+    format: json
+    api_key_env: FRED_API_KEY
+    homepage_url: https://fred.stlouisfed.org/
+    terms_url: https://fred.stlouisfed.org/docs/api/terms_of_use.html
+    attribution: "Federal Reserve Bank of St. Louis (FRED)"
+    attribution_required: true
+    redistribution: UNKNOWN
+    rate_limit_per_second: 1
+    retry:
+      attempts: 5
+      backoff_seconds: 1
+    notes: >
+      Supplementary standardized series and cross-checking. Requires
+      FRED_API_KEY in the environment; skipped when the key is absent.
+
+  # -------------------------------------------------------------------------
+  # Tier 2 - manual file drops (CSV / XLSX)
+  # -------------------------------------------------------------------------
+  cbe:
+    name: Central Bank of Egypt
+    tier: 2
+    adapter: file_drop
+    enabled: true
+    incoming_glob: data/incoming/cbe/**/*
+    homepage_url: https://www.cbe.org.eg/
+    attribution: "Central Bank of Egypt"
+    attribution_required: true
+    redistribution: UNKNOWN
+    notes: >
+      Rates, FX, reserves and external/financial detail published as CSV/XLSX
+      files dropped into data/incoming/cbe/. File specs below are templates:
+      enable and adjust them when the actual files are placed.
+    files:
+      - name: cbe_exchange_rate_annual
+        indicator_code: EXCHANGE_RATE_EGP_USD
+        path_glob: "**/*exchange*rate*.csv"
+        period_column: period
+        value_column: value
+        frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        unit: EGP_per_USD
+        annual_convention: average
+        column_aliases:
+          التاريخ: period
+          القيمة: value
+          Date: period
+          Value: value
+        enabled: false
+      - name: cbe_nominal_interest_rate
+        indicator_code: NOMINAL_INTEREST_RATE
+        path_glob: "**/*interest*rate*.csv"
+        period_column: period
+        value_column: value
+        frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        unit: percent
+        annual_convention: average
+        column_aliases:
+          التاريخ: period
+          القيمة: value
+          Date: period
+          Value: value
+        enabled: false
+      - name: cbe_reserves_monthly
+        indicator_code: FOREIGN_RESERVES_USD
+        path_glob: "**/*reserves*.csv"
+        period_column: period
+        value_column: value
+        frequency: monthly
+        calendar_basis: CALENDAR_MONTH
+        unit: USD
+        column_aliases:
+          التاريخ: period
+          القيمة: value
+          Date: period
+          Value: value
+        enabled: false
+
+  capmas:
+    name: Central Agency for Public Mobilization and Statistics (CAPMAS)
+    tier: 2
+    adapter: file_drop
+    enabled: true
+    incoming_glob: data/incoming/capmas/**/*
+    homepage_url: https://www.capmas.gov.eg/
+    attribution: "CAPMAS, Arab Republic of Egypt"
+    attribution_required: true
+    redistribution: UNKNOWN
+    notes: >
+      CPI, labor and population detail as CSV/XLSX files dropped into
+      data/incoming/capmas/. Arabic-Indic digits and thousands separators are
+      normalized explicitly.
+    files:
+      - name: capmas_cpi_monthly
+        indicator_code: CPI_INFLATION
+        path_glob: "**/*cpi*.csv"
+        period_column: period
+        value_column: value
+        frequency: monthly
+        calendar_basis: CALENDAR_MONTH
+        unit: percent
+        arabic_digits: true
+        column_aliases:
+          التاريخ: period
+          القيمة: value
+          Date: period
+          Value: value
+        enabled: false
+
+  ministry_finance:
+    name: Ministry of Finance of Egypt
+    tier: 2
+    adapter: file_drop
+    enabled: true
+    incoming_glob: data/incoming/ministry_finance/**/*
+    homepage_url: https://www.mof.gov.eg/
+    attribution: "Ministry of Finance, Arab Republic of Egypt"
+    attribution_required: true
+    redistribution: UNKNOWN
+    notes: >
+      Fiscal and public-finance files dropped into
+      data/incoming/ministry_finance/. Fiscal-year files must declare
+      calendar_basis FISCAL_YEAR and keep exact July-June periods.
+    files:
+      - name: mof_fiscal_balance
+        indicator_code: GOV_BALANCE_GDP
+        path_glob: "**/*fiscal*balance*.csv"
+        period_column: period
+        value_column: value
+        frequency: annual
+        calendar_basis: FISCAL_YEAR
+        unit: percent_gdp
+        column_aliases:
+          التاريخ: period
+          القيمة: value
+          Date: period
+          Value: value
+        enabled: false
+
+  # -------------------------------------------------------------------------
+  # Tier 3 - pluggable / future
+  # -------------------------------------------------------------------------
+  bis:
+    name: Bank for International Settlements
+    tier: 3
+    adapter: file_drop
+    enabled: false
+    incoming_glob: data/incoming/bis/**/*
+    homepage_url: https://www.bis.org/statistics/
+    terms_url: https://www.bis.org/terms_statistics.htm
+    attribution: "Bank for International Settlements"
+    attribution_required: true
+    redistribution: UNKNOWN
+    notes: Banking and credit indicators (not part of the MVP).
+
+  un_comtrade:
+    name: UN Comtrade
+    tier: 3
+    adapter: file_drop
+    enabled: false
+    incoming_glob: data/incoming/un_comtrade/**/*
+    homepage_url: https://comtradeplus.un.org/
+    terms_url: https://comtradeplus.un.org/TermsOfUse
+    attribution: "United Nations Comtrade"
+    attribution_required: true
+    redistribution: UNKNOWN
+    notes: Detailed trade structure (not part of the MVP).

@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# Prices (spec §2.6 example, single-indicator file shape).
+# ---------------------------------------------------------------------------
+version: 1
+
+indicator_code: CPI_INFLATION
+label: Consumer Price Inflation
+domain: prices
+frequency: annual
+unit: percent
+semantic_type: rate
+description: Annual consumer price inflation (annual average CPI change).
+role_for_real_rate: true
+
+source_priority:
+  - capmas
+  - world_bank_wdi
+  - imf_weo
+
+aggregation:
+  monthly_to_annual: average
+
+validation:
+  min_value: -20
+  max_value: 200
+  max_abs_yoy_jump: 50
+
+presentation:
+  decimals: 1
+  higher_is_worse: true
+
+mappings:
+  - source_id: world_bank_wdi
+    source_series_code: FP.CPI.TOTL.ZG
+    source_unit: percent
+    source_frequency: annual
+    calendar_basis: CALENDAR_YEAR
+    transform: identity
+    forecast_policy: none
+    annual_convention: source_defined
+  - source_id: imf_weo
+    source_series_code: PCPIPCH
+    source_unit: percent
+    source_frequency: annual
+    calendar_basis: CALENDAR_YEAR
+    transform: identity
+    forecast_policy: weo_projection
+    annual_convention: source_defined
