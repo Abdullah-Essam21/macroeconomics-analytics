@@ -1,6 +1,6 @@
-# ---------------------------------------------------------------------------
-# Labor market indicators.
-# ---------------------------------------------------------------------------
+# Labor market, demographic and social indicators.
+#
+# All mappings here are calendar-year WDI series or WEO calendar-year series.
 version: 1
 
 indicators:
@@ -10,9 +10,7 @@ indicators:
     frequency: annual
     unit: percent
     semantic_type: rate
-    description: >
-      Total unemployment rate (percent of labor force), ILO modelled estimate
-      from WDI or WEO as configured.
+    description: Total unemployment rate (percent of labor force), ILO modelled estimate from WDI or WEO as configured.
     source_priority:
       - world_bank_wdi
       - imf_weo
@@ -41,4 +39,875 @@ indicators:
         calendar_basis: CALENDAR_YEAR
         transform: identity
         forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: LABOR_FORCE_TOTAL
+    label: Labor Force
+    domain: labor
+    frequency: annual
+    unit: persons
+    semantic_type: stock
+    description: Total labor force (employed plus unemployed persons of working age).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.TLF.TOTL.IN
+        source_unit: persons
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: LABOR_FORCE_PARTICIPATION_RATE
+    label: Labor Force Participation Rate
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Labor force as a percentage of the total population aged 15 and older (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.TLF.CACT.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: FEMALE_LABOR_FORCE_PARTICIPATION
+    label: Female Labor Force Participation Rate
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Female labor force as a percentage of the female population aged 15 and older (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.TLF.CACT.FE.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MALE_LABOR_FORCE_PARTICIPATION
+    label: Male Labor Force Participation Rate
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Male labor force as a percentage of the male population aged 15 and older (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.TLF.CACT.MA.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: YOUTH_UNEMPLOYMENT_RATE
+    label: Youth Unemployment Rate (Ages 15-24)
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Unemployment rate among young people aged 15-24 (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 80
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.UEM.1524.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: FEMALE_UNEMPLOYMENT_RATE
+    label: Female Unemployment Rate
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Female unemployment rate as a percentage of the female labor force (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 60
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.UEM.TOTL.FE.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MALE_UNEMPLOYMENT_RATE
+    label: Male Unemployment Rate
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Male unemployment rate as a percentage of the male labor force (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 60
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.UEM.TOTL.MA.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: EMPLOYMENT_TO_POPULATION_RATIO
+    label: Employment-to-Population Ratio
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Employed persons as a percentage of the total population aged 15 and older (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.EMP.TOTL.SP.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: FEMALE_EMPLOYMENT_RATIO
+    label: Female Employment-to-Population Ratio
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Employed females as a percentage of the female population aged 15 and older (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.EMP.TOTL.SP.FE.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MALE_EMPLOYMENT_RATIO
+    label: Male Employment-to-Population Ratio
+    domain: labor
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Employed males as a percentage of the male population aged 15 and older (ILO modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SL.EMP.TOTL.SP.MA.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: POPULATION_GROWTH
+    label: Population Growth
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual population growth rate.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -5
+      max_value: 10
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.POP.GROW
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: POPULATION_AGES_0_14
+    label: Population Ages 0-14 (% of Total)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Population aged 0-14 as a percentage of the total population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.POP.0014.TO.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: POPULATION_AGES_15_64
+    label: Population Ages 15-64 (% of Total)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Population aged 15-64 as a percentage of the total population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.POP.1564.TO.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: POPULATION_AGES_65_UP
+    label: Population Ages 65+ (% of Total)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Population aged 65 and older as a percentage of the total population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.POP.65UP.TO.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: URBAN_POPULATION_SHARE
+    label: Urban Population (% of Total)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Urban population as a percentage of the total population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.URB.TOTL.IN.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: RURAL_POPULATION_SHARE
+    label: Rural Population (% of Total)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Rural population as a percentage of the total population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.RUR.TOTL.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: LIFE_EXPECTANCY
+    label: Life Expectancy at Birth
+    domain: demographics
+    frequency: annual
+    unit: years
+    semantic_type: rate
+    description: Life expectancy at birth for the total population, in years.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.DYN.LE00.IN
+        source_unit: years
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: LIFE_EXPECTANCY_FEMALE
+    label: Female Life Expectancy at Birth
+    domain: demographics
+    frequency: annual
+    unit: years
+    semantic_type: rate
+    description: Life expectancy at birth for females, in years.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.DYN.LE00.FE.IN
+        source_unit: years
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: LIFE_EXPECTANCY_MALE
+    label: Male Life Expectancy at Birth
+    domain: demographics
+    frequency: annual
+    unit: years
+    semantic_type: rate
+    description: Life expectancy at birth for males, in years.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.DYN.LE00.MA.IN
+        source_unit: years
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: FERTILITY_RATE
+    label: Total Fertility Rate
+    domain: demographics
+    frequency: annual
+    unit: births_per_woman
+    semantic_type: rate
+    description: Average number of children that would be born per woman over a lifetime.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 10
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.DYN.TFRT.IN
+        source_unit: births_per_woman
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: BIRTH_RATE
+    label: Crude Birth Rate
+    domain: demographics
+    frequency: annual
+    unit: per_1000
+    semantic_type: rate
+    description: Live births per 1,000 people in the population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 60
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.DYN.CBRT.IN
+        source_unit: per_1000
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: DEATH_RATE
+    label: Crude Death Rate
+    domain: demographics
+    frequency: annual
+    unit: per_1000
+    semantic_type: rate
+    description: Deaths per 1,000 people in the population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 40
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SP.DYN.CDRT.IN
+        source_unit: per_1000
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: UNDER_5_MORTALITY_RATE
+    label: Under-5 Mortality Rate
+    domain: demographics
+    frequency: annual
+    unit: per_1000
+    semantic_type: rate
+    description: Probability of dying between birth and age five, expressed per 1,000 live births.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 200
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SH.DYN.MORT
+        source_unit: per_1000
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MATERNAL_MORTALITY_RATIO
+    label: Maternal Mortality Ratio
+    domain: demographics
+    frequency: annual
+    unit: per_100000
+    semantic_type: rate
+    description: Maternal deaths per 100,000 live births (modelled estimate).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 2000
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SH.STA.MMRT
+        source_unit: per_100000
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: HEALTH_EXPENDITURE_GDP
+    label: Current Health Expenditure (% of GDP)
+    domain: demographics
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Current health expenditure as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 30
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SH.XPD.CHEX.GD.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: HEALTH_EXPENDITURE_PER_CAPITA
+    label: Current Health Expenditure per Capita (Current US$)
+    domain: demographics
+    frequency: annual
+    unit: USD_per_person
+    semantic_type: flow
+    description: Current health expenditure per capita in current US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: SH.XPD.CHEX.PC.CD
+        source_unit: USD_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: INTERNET_USERS
+    label: Individuals Using the Internet (% of Population)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Individuals who used the internet from any location in the last three months, as a percentage of the population.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: IT.NET.USER.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: FIXED_BROADBAND
+    label: Fixed Broadband Subscriptions (per 100 People)
+    domain: demographics
+    frequency: annual
+    unit: per_100_people
+    semantic_type: rate
+    description: Fixed broadband subscriptions per 100 people.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: IT.NET.BBND.P2
+        source_unit: per_100_people
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MOBILE_SUBSCRIPTIONS
+    label: Mobile Cellular Subscriptions (per 100 People)
+    domain: demographics
+    frequency: annual
+    unit: per_100_people
+    semantic_type: rate
+    description: Mobile cellular telephone subscriptions per 100 people.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 200
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: IT.CEL.SETS.P2
+        source_unit: per_100_people
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: ELECTRICITY_ACCESS
+    label: Access to Electricity (% of Population)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Share of the population with access to electricity.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: EG.ELC.ACCS.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: URBAN_ELECTRICITY_ACCESS
+    label: Access to Electricity, Urban (% of Urban Population)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Share of the urban population with access to electricity.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: EG.ELC.ACCS.UR.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: ELECTRICITY_USE_PER_CAPITA
+    label: Electric Power Consumption per Capita
+    domain: demographics
+    frequency: annual
+    unit: kWh_per_person
+    semantic_type: rate
+    description: Electric power consumption per capita in kilowatt-hours.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: EG.USE.ELEC.KH.PC
+        source_unit: kWh_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: ENERGY_USE_PER_CAPITA
+    label: Energy Use per Capita
+    domain: demographics
+    frequency: annual
+    unit: kg_oil_equivalent_per_person
+    semantic_type: rate
+    description: Energy use per capita in kilograms of oil equivalent.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: EG.USE.PCAP.KG.OE
+        source_unit: kg_oil_equivalent_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: RENEWABLE_ENERGY_SHARE
+    label: Renewable Energy Consumption (% of Final Energy Consumption)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Renewable energy consumption as a percentage of total final energy consumption.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: EG.FEC.RNEW.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: AGRICULTURAL_LAND_SHARE
+    label: Agricultural Land (% of Land Area)
+    domain: demographics
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Agricultural land as a percentage of total land area.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: AG.LND.AGRI.ZS
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
         annual_convention: source_defined

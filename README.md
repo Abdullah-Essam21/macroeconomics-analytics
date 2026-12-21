@@ -165,13 +165,21 @@ explicitly (`basis=FISCAL_YEAR` or the `FY2024` form). Nothing is inferred silen
 
 ## Indicator universe and alignment
 
-`config/indicators/*.yaml` defines the 20-indicator MVP universe with a single
-indicator-specific `source_priority` per indicator. `silver.source_precedence` is
-generated from those lists (`IndicatorCatalog.precedence_rows()`), so losing
-sources are never discarded. Cross-file validation rejects unknown sources,
-duplicate codes, invalid frequency/basis pairs, formula cycles, unit-incompatible
-formulas, and mismatched real-interest-rate wiring; missing coverage (for example
-the not-yet-connected `FOREIGN_RESERVES_USD`) is reported as a warning.
+`config/indicators/*.yaml` defines a 149-indicator catalog spanning GDP and
+national accounts, growth and prices, external sector, fiscal, financial and
+monetary, labor and society, and demographics, with a single indicator-specific
+`source_priority` per indicator. `silver.source_precedence` is generated from
+those lists (`IndicatorCatalog.precedence_rows()`), so losing sources are never
+discarded. Cross-file validation rejects unknown sources, duplicate codes,
+invalid frequency/basis pairs, formula cycles, unit-incompatible formulas, and
+mismatched real-interest-rate wiring; missing coverage (for example the
+not-yet-connected `FOREIGN_RESERVES_USD` in the live snapshot) is reported as a
+warning. Catalog indicators with formulas are derived analytics and are not
+materialized into `gold.macro_series`/`gold.kpi_macro`; source-backed
+indicators flow through Silver/Gold. IMF WEO fiscal mappings use
+`FISCAL_YEAR` with end-year labels, WEO projections are explicit
+`is_forecast=true` rows, and every mapped source appears in the indicator's
+`source_priority`.
 
 `egypt_macro.align.aggregate_to_annual()` rolls monthly/quarterly observations into
 calendar or Egypt fiscal years using an explicit rule (`SUM`, `AVERAGE`,
@@ -329,22 +337,79 @@ basis for the current frequency/indicator selection (ties prefer calendar) —
 `CALENDAR_YEAR` and `FISCAL_YEAR` rows are never plotted together. An empty
 indicator selection never falls back to all.
 
+**Page-level slicers** (every page): a year-range slider and an indicator
+multiselect narrow the current page without changing values, provenance or
+basis. Slicers can only narrow the global sidebar date range — never widen it —
+and stale widget selections are pruned automatically when sidebar filters
+shrink the available options. On fiscal-basis pages the year slider matches the
+canonical `fiscal_year` label (so `2021` selects `FY2021`, not calendar 2021
+overlapping both FY2021 and FY2022). The year slicer narrows the page context
+(including latest-value cards); the indicator selector gates that page's charts
+and tables. **Relationships** also exposes a correlation-heatmap indicator
+multiselect, and **Indicator Explorer** adds chart type, single-indicator and
+indexed base-year controls.
+
 **Pages**
 
 - **Overview** — GDP growth, inflation, unemployment and exchange-rate cards;
-  growth/inflation trend; inflation/FX/real-rate chart; coverage and freshness
-  badges; provenance and real-rate definition captions.
+  growth/inflation trend; inflation/FX/real-rate chart; page slicers; coverage
+  and freshness badges; provenance and real-rate definition captions.
 - **Growth & Prices** — real GDP growth, inflation, GDP vs inflation comparison,
-  observed-only distribution and full-window rolling statistics.
+  observed-only distribution and full-window rolling statistics, with page
+  slicers pruned against sidebar scope.
 - **External Sector** — exchange rate, reserves, current account; exports vs
-  imports; FDI/remittances/openness; shaded FX regime annotations clipped to the
-  observed data, with overlapping regimes listed.
-- **Fiscal** — revenue, expenditure, balance, debt; balance and debt charts;
-  revenue/expenditure relationship using fiscal-year identity.
+  imports; FDI/remittances/openness; ranked and indexed comparisons; shaded FX
+  regime annotations clipped to observed data, with overlapping regimes listed.
+- **Fiscal** — revenue, expenditure, balance, debt; balance bars, debt chart,
+  revenue/expenditure relationship, latest-period revenue-to-balance waterfall
+  and fiscal ranking using fiscal-year identity, with fiscal-year-aware page
+  slicers.
 - **Relationships** — X/Y selectors over available catalog and derived
-  indicators, paired scatter (coloured by period), time-aware dual-axis view,
-  paired N, Pearson correlation, rolling correlation over full windows, and a
+  indicators, paired scatter (coloured by period) plus descriptive OLS trendline,
+  time-aware dual-axis view, paired N, Pearson correlation, rolling correlation
+  over full windows, correlation heatmap, page year slicer, and a
   missingness/source-resolution/provenance panel.
+- **GDP & National Accounts** — headline GDP cards; real and nominal GDP levels
+  in USD and EGP; per-capita and PPP measures; expenditure and production
+  composition; growth, deflator and indexed comparisons; ranking bars and
+  complete-period stacked charts, filtered by page slicers.
+- **Financial & Monetary** — nominal and real interest rates (primary
+  nominal-minus-inflation rate and exact ex-post Fisher rate kept separately),
+  inflation, money/credit aggregates, reserves and bank-credit indicators;
+  bar/stacked/indexed charts and explicit empty states when live inputs are
+  unavailable.
+- **Labor & Society** — unemployment and labor-market indicators, population,
+  demographics and social indicators with bar, ranking, stacked and time-series
+  views; page slicers and empty states.
+- **Indicator Explorer** — any observed catalog indicators on one basis with
+  chart-type switching: line, bar, stacked bar, stacked area, indexed
+  comparison, latest-value ranking grouped by unit, distribution/histogram and
+  pairwise-complete correlation heatmap, plus an observation table.
+
+**Extended chart and analytics rules**
+
+- Chart types include line, bar, histogram, rolling, scatter, ranking,
+  stacked bar/area, indexed comparison, heatmap, waterfall and scatter with a
+  descriptive OLS trendline.
+- Stacked charts use only complete shared periods; indexed charts rebase to
+  100 at one observed positive base period; heatmaps leave missing
+  correlations blank; waterfalls require an observed value for every step;
+  rankings and bars omit missing periods rather than drawing zero; OLS
+  trendlines are descriptive annotations, not causal or forecasting claims.
+- Forecast bars are hatched with reduced opacity; actuals remain solid and
+  forecasts explicitly labelled.
+
+**Live data coverage (verified 2026-12-21)**
+
+Enabled live API runs (World Bank WDI, IMF WEO and FRED) ingested and
+materialized 145 indicators with 4,125 `gold.macro_series` observations, 145
+coverage rows and 116 `gold.kpi_macro` rows after 51 passing validation checks
+and atomic publish. IMF IFS mappings remain configured and unit-tested, but the
+`dataservices.imf.org` hostname was unreachable from the run environment, so
+IFS data could not be live-verified. `NOMINAL_INTEREST_RATE` and
+`FOREIGN_RESERVES_USD` had no live observations from the enabled APIs in that
+run; the dashboard renders explicit empty states for those series and for the
+nominal-dependent real-interest-rate charts rather than fabricating values.
 
 **Presentation rules**
 
@@ -497,6 +562,10 @@ scraping; automated causal inference; ML forecasting as a core dependency.
 - [x] Source/vintage information is inspectable.
 - [x] Relationship page reports paired N.
 - [x] Missing values are never fabricated.
+- [x] Page-level year and indicator slicers work on every page and never widen global filters.
+- [x] Fiscal-year slicer selects by canonical `fiscal_year` without mixing FY/CY.
+- [x] GDP, Financial, Labor & Society and Indicator Explorer pages load and respond to slicers.
+- [x] Bar, ranking, stacked, indexed, heatmap, waterfall and scatter-trendline charts follow completeness and forecast rules.
 
 ### Reproducibility
 

@@ -63,6 +63,17 @@ _UNIT_LABELS: dict[str, str] = {
     "index": "index",
     "ratio": "ratio",
     "count": "count",
+    "intl_dollar": "international $",
+    "intl_dollar_per_person": "international $ per person",
+    "EGP_per_intl_dollar": "EGP per international $",
+    "years": "years",
+    "per_1000": "per 1,000",
+    "per_100000": "per 100,000 live births",
+    "births_per_woman": "births per woman",
+    "kWh_per_person": "kWh per person",
+    "kg_oil_equivalent_per_person": "kg oil eq. per person",
+    "per_100_people": "per 100 people",
+    "months": "months of imports",
 }
 
 MISSING_DISPLAY = "—"
@@ -178,5 +189,41 @@ def format_value(value: float | int | None, unit: str | None, *, decimals: int |
         return _format_number(number, 2 if decimals is None else decimals)
     if unit == "count":
         return _format_number(number, 0 if decimals is None else decimals)
+    if unit == "intl_dollar":
+        sign = "-" if number < 0 else ""
+        magnitude = abs(number)
+        if magnitude >= 1e12:
+            return f"{sign}Int'l ${magnitude / 1e12:,.2f}T"
+        if magnitude >= 1e9:
+            return f"{sign}Int'l ${magnitude / 1e9:,.2f}B"
+        if magnitude >= 1e6:
+            return f"{sign}Int'l ${magnitude / 1e6:,.2f}M"
+        if magnitude >= 1e3:
+            return f"{sign}Int'l ${magnitude / 1e3:,.2f}K"
+        return f"{sign}Int'l ${magnitude:,.2f}"
+    if unit == "intl_dollar_per_person":
+        sign = "-" if number < 0 else ""
+        return f"{sign}Int'l ${_format_number(abs(number), 2 if decimals is None else decimals)}"
+    if unit == "EGP_per_intl_dollar":
+        return f"{_format_number(number, 2 if decimals is None else decimals)} EGP/Int'l $"
+    if unit == "years":
+        return f"{_format_number(number, 1 if decimals is None else decimals)} years"
+    if unit == "per_1000":
+        return f"{_format_number(number, 1 if decimals is None else decimals)} per 1,000"
+    if unit == "per_100000":
+        return f"{_format_number(number, 1 if decimals is None else decimals)} per 100,000"
+    if unit == "births_per_woman":
+        return f"{_format_number(number, 2 if decimals is None else decimals)} births per woman"
+    if unit == "kWh_per_person":
+        return f"{_format_number(number, 0 if decimals is None else decimals)} kWh per person"
+    if unit == "kg_oil_equivalent_per_person":
+        return (
+            f"{_format_number(number, 1 if decimals is None else decimals)} "
+            "kg oil eq. per person"
+        )
+    if unit == "per_100_people":
+        return f"{_format_number(number, 1 if decimals is None else decimals)} per 100 people"
+    if unit == "months":
+        return f"{_format_number(number, 1 if decimals is None else decimals)} months of imports"
     places = 2 if decimals is None else decimals
     return _format_number(number, places)

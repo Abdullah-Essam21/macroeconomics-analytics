@@ -1,0 +1,56 @@
+# Additional price indicators (CPI index level and end-of-period inflation).
+#
+# CPI_INFLATION remains in inflation.yaml using the single-indicator
+# root file shape.
+version: 1
+
+indicators:
+  - indicator_code: CPI_INDEX
+    label: Consumer Price Index (2010 = 100)
+    domain: prices
+    frequency: annual
+    unit: index
+    semantic_type: index
+    description: Consumer price index with 2010 as the base year (100).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FP.CPI.TOTL
+        source_unit: index
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2010
+
+  - indicator_code: CPI_END_PERIOD_INFLATION
+    label: End-of-Period Consumer Price Inflation
+    domain: prices
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual percentage change in the consumer price index at the end of the period (December to December).
+    source_priority:
+      - imf_weo
+    validation:
+      min_value: -20
+      max_value: 200
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: imf_weo
+        source_series_code: PCPIEPCH
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined

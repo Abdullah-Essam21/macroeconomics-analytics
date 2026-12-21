@@ -169,8 +169,8 @@ def test_real_configs_load_and_validate() -> None:
         "bis",
         "un_comtrade",
     }
-    assert len(indicators.indicators) == 20
-    expected = {
+    assert len(indicators.indicators) == 149
+    expected_core = {
         "GDP_REAL_GROWTH",
         "GDP_CURRENT_USD",
         "GDP_PER_CAPITA_USD",
@@ -192,7 +192,70 @@ def test_real_configs_load_and_validate() -> None:
         "PUBLIC_DEBT_GDP",
         "MONEY_BROAD_GDP",
     }
-    assert set(indicators.indicators) == expected
+    assert expected_core <= set(indicators.indicators)
+    expected_expansion = {
+        # GDP and national accounts
+        "GDP_CURRENT_EGP",
+        "GDP_REAL_EGP",
+        "GDP_REAL_USD",
+        "GDP_PER_CAPITA_PPP",
+        "GDP_PPP",
+        "GDP_PPP_SHARE_WORLD",
+        "PPP_CONVERSION_FACTOR",
+        "GDP_DEFLATOR",
+        "GNI_CURRENT_USD",
+        "HOUSEHOLD_CONSUMPTION_GDP",
+        "GOVT_CONSUMPTION_GDP",
+        "GROSS_CAPITAL_FORMATION_GDP",
+        "GROSS_FIXED_CAPITAL_FORMATION_GDP",
+        "PRIVATE_FIXED_INVESTMENT_GDP",
+        "NET_EXPORTS_GDP",
+        "TRADE_GDP",
+        "GROSS_SAVINGS_GDP",
+        "AGRICULTURE_VA_GDP",
+        "INDUSTRY_VA_GDP",
+        "MANUFACTURING_VA_GDP",
+        "SERVICES_VA_GDP",
+        # Prices
+        "CPI_INDEX",
+        "CPI_END_PERIOD_INFLATION",
+        # External sector
+        "CURRENT_ACCOUNT_USD",
+        "GOODS_EXPORTS_USD",
+        "SERVICES_EXPORTS_USD",
+        "EXPORTS_GDP",
+        "FDI_NET_INFLOW_GDP",
+        "REMITTANCES_GDP",
+        "TOTAL_RESERVES_USD",
+        "FOREIGN_RESERVES_MONTHS_IMPORTS",
+        "RESERVES_TO_BROAD_MONEY",
+        "EXTERNAL_DEBT_USD",
+        # Fiscal
+        "GOV_PRIMARY_BALANCE_GDP",
+        "GOV_NET_DEBT_GDP",
+        "GOV_CYCLICALLY_ADJUSTED_BALANCE_GDP",
+        # Financial
+        "LENDING_INTEREST_RATE",
+        "DEPOSIT_INTEREST_RATE",
+        "INTEREST_RATE_SPREAD",
+        "REAL_LENDING_INTEREST_RATE",
+        "BROAD_MONEY_EGP",
+        "DOMESTIC_CREDIT_PRIVATE_GDP",
+        "PRIVATE_DEBT_GDP",
+        # Labor and society
+        "LABOR_FORCE_TOTAL",
+        "YOUTH_UNEMPLOYMENT_RATE",
+        "FEMALE_LABOR_FORCE_PARTICIPATION",
+        "POPULATION_GROWTH",
+        "LIFE_EXPECTANCY",
+        "FERTILITY_RATE",
+        "UNDER_5_MORTALITY_RATE",
+        "HEALTH_EXPENDITURE_GDP",
+        "INTERNET_USERS",
+        "ELECTRICITY_ACCESS",
+        "RENEWABLE_ENERGY_SHARE",
+    }
+    assert expected_expansion <= set(indicators.indicators)
 
     warnings = indicators.validate(sources, app)
     assert isinstance(warnings, list)
@@ -265,6 +328,42 @@ def test_real_catalog_active_mappings_and_formula_units() -> None:
     assert weo_gdp.transform.kind is TransformKind.SCALE
     assert weo_gdp.transform.factor == 1e9
     assert weo_gdp.transform.apply(395.9) == pytest.approx(395.9e9)
+
+    revenue = indicators.get("GOV_REVENUE_GDP").mapping_for("imf_weo")
+    expenditure = indicators.get("GOV_EXPENDITURE_GDP").mapping_for("imf_weo")
+    primary = indicators.get("GOV_PRIMARY_BALANCE_GDP").mapping_for("imf_weo")
+    net_debt = indicators.get("GOV_NET_DEBT_GDP").mapping_for("imf_weo")
+    assert revenue is not None and revenue.source_series_code == "GGR_G01_GDP_PT"
+    assert expenditure is not None and expenditure.source_series_code == "G_X_G01_GDP_PT"
+    assert primary is not None and primary.source_series_code == "GGXONLB_G01_GDP_PT"
+    assert net_debt is not None and net_debt.source_series_code == "GGXWDN_G01_GDP_PT"
+    for mapping in (revenue, expenditure, primary, net_debt):
+        assert mapping.calendar_basis is CalendarBasis.FISCAL_YEAR
+        assert mapping.year_label.value == "END_YEAR"
+        assert mapping.forecast_policy is ForecastPolicy.WEO_PROJECTION
+
+    # Calendar-year WEO mappings (reserves ratios, private debt) never use
+    # the fiscal-year basis.
+    for code, series in (
+        ("FOREIGN_RESERVES_MONTHS_IMPORTS", "Reserves_M"),
+        ("RESERVES_TO_BROAD_MONEY", "Reserves_M2"),
+        ("RESERVES_TO_SHORT_TERM_DEBT", "Reserves_STD"),
+        ("RESERVES_TO_ARA_METRIC", "Reserves_ARA"),
+        ("PRIVATE_DEBT_GDP", "PVD_LS"),
+    ):
+        mapping = indicators.get(code).mapping_for("imf_weo")
+        assert mapping is not None and mapping.source_series_code == series
+        assert mapping.calendar_basis is CalendarBasis.CALENDAR_YEAR
+        assert mapping.forecast_policy is ForecastPolicy.WEO_PROJECTION
+
+    # Every mapped source participates in its indicator's source_priority so
+    # observed pairs always have precedence rows.
+    sources = SourceCatalog.load()
+    active = indicators.active_mappings(sources)
+    for indicator, mapping in active:
+        assert mapping.source_id in indicator.source_priority, (
+            f"{indicator.indicator_code} -> {mapping.source_id} missing from source_priority"
+        )
 
 
 def test_real_configs_match_temporary_fixture_shape(tmp_path: Path) -> None:
@@ -349,6 +448,14 @@ def test_canonical_unit_aliases() -> None:
     assert canonical_unit("USD per Person") == "USD_per_person"
     assert canonical_unit("egp/usd") == "EGP_per_USD"
     assert canonical_unit("pct_gdp") == "percent_gdp"
+    assert canonical_unit("intl_dollar") == "intl_dollar"
+    assert canonical_unit("International Dollar") == "intl_dollar"
+    assert canonical_unit("kwh_per_person") == "kWh_per_person"
+    assert canonical_unit("EGP per Intl Dollar".replace("Intl", "international")) == (
+        "EGP_per_intl_dollar"
+    )
+    assert canonical_unit("months") == "months"
+    assert canonical_unit("per_100000") == "per_100000"
     with pytest.raises(CatalogError, match="unknown unit"):
         canonical_unit("barrels")
     with pytest.raises(CatalogError, match="non-empty string"):

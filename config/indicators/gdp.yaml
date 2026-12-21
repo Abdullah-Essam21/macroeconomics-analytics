@@ -1,23 +1,7 @@
-# ---------------------------------------------------------------------------
-# Growth and demographics indicators (spec §2.4, §2.6).
+# Growth, national accounts and GDP indicators.
 #
-# `source_priority` is the indicator-specific precedence used to build
-# silver.source_precedence (first = preferred).  Losing sources are preserved.
-#
-# Mapping fields:
-#   source_id           source in config/sources.yaml
-#   source_series_code  native series identifier
-#   source_unit         unit as published by the source (preserved verbatim)
-#   source_frequency    frequency as published (monthly -> annual requires
-#                       an explicit indicator aggregation rule)
-#   calendar_basis      period basis the source year refers to
-#   transform           identity | {kind: scale, factor: ...} | sign_flip |
-#                       percent_to_ratio | ratio_to_percent
-#   forecast_policy     none | weo_projection
-#   annual_convention   what the source's annual value means:
-#                       source_defined | average | year_end | sum | period_end
-#   year_label          end_year (default) | start_year (fiscal labels only)
-# ---------------------------------------------------------------------------
+# Source-priority ordering is indicator-specific. WEO fiscal data is never
+# joined to calendar-year GDP by year number alone; see fiscal.yaml.
 version: 1
 
 indicators:
@@ -31,8 +15,6 @@ indicators:
     source_priority:
       - world_bank_wdi
       - imf_weo
-    aggregation:
-      monthly_to_annual: average
     validation:
       min_value: -50
       max_value: 100
@@ -70,8 +52,6 @@ indicators:
       - world_bank_wdi
       - imf_weo
       - fred
-    aggregation:
-      monthly_to_annual: sum
     validation:
       min_value: 0
     presentation:
@@ -104,6 +84,80 @@ indicators:
         transform: identity
         forecast_policy: none
         annual_convention: source_defined
+
+  - indicator_code: GDP_CURRENT_EGP
+    label: GDP (Current Prices, EGP)
+    domain: growth
+    frequency: annual
+    unit: EGP
+    semantic_type: flow
+    description: Gross domestic product at current market prices in Egyptian pounds.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.MKTP.CN
+        source_unit: EGP
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GDP_REAL_EGP
+    label: GDP (Constant Prices, EGP)
+    domain: growth
+    frequency: annual
+    unit: EGP
+    semantic_type: flow
+    description: Gross domestic product at constant 2015 prices in Egyptian pounds.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.MKTP.KN
+        source_unit: EGP
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: GDP_REAL_USD
+    label: GDP (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross domestic product at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.MKTP.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
 
   - indicator_code: POPULATION
     label: Population
@@ -150,8 +204,1391 @@ indicators:
     unit: USD_per_person
     semantic_type: derived
     description: GDP at current US dollars divided by total population.
-    formula: GDP_CURRENT_USD / POPULATION
     source_priority: []
     presentation:
       decimals: 0
       higher_is_worse: false
+    formula: GDP_CURRENT_USD / POPULATION
+    mappings: []
+
+  - indicator_code: GDP_PER_CAPITA_EGP
+    label: GDP per Capita (Current EGP)
+    domain: growth
+    frequency: annual
+    unit: EGP
+    semantic_type: flow
+    description: Gross domestic product per person at current market prices in Egyptian pounds.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.PCAP.CN
+        source_unit: EGP
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GDP_PER_CAPITA_REAL_EGP
+    label: GDP per Capita (Constant Prices, EGP)
+    domain: growth
+    frequency: annual
+    unit: EGP
+    semantic_type: flow
+    description: Gross domestic product per person at constant 2015 prices in Egyptian pounds.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.PCAP.KN
+        source_unit: EGP
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: GDP_PER_CAPITA_REAL_USD
+    label: GDP per Capita (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD_per_person
+    semantic_type: flow
+    description: Gross domestic product per person at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.PCAP.KD
+        source_unit: USD_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: GDP_PER_CAPITA_GROWTH
+    label: GDP per Capita Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual growth rate of real GDP per capita.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.PCAP.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GDP_PER_CAPITA_PPP
+    label: GDP per Capita (PPP, International $)
+    domain: growth
+    frequency: annual
+    unit: intl_dollar_per_person
+    semantic_type: flow
+    description: Gross domestic product per person at current purchasing power parities in international dollars.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.PCAP.PP.CD
+        source_unit: intl_dollar_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+      - source_id: imf_weo
+        source_series_code: PPPPC
+        source_unit: intl_dollar_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: GDP_PER_CAPITA_PPP_CONSTANT
+    label: GDP per Capita (Constant 2021 PPP, International $)
+    domain: growth
+    frequency: annual
+    unit: intl_dollar_per_person
+    semantic_type: flow
+    description: Gross domestic product per person at constant 2021 purchasing power parities in international dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.PCAP.PP.KD
+        source_unit: intl_dollar_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2021
+
+  - indicator_code: GDP_PPP
+    label: GDP (PPP, International $)
+    domain: growth
+    frequency: annual
+    unit: intl_dollar
+    semantic_type: flow
+    description: Gross domestic product at current purchasing power parities in international dollars.
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.MKTP.PP.CD
+        source_unit: intl_dollar
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+      - source_id: imf_weo
+        source_series_code: PPPGDP
+        source_unit: intl_dollar_bn
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform:
+          kind: scale
+          factor: 1000000000
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: GDP_PPP_SHARE_WORLD
+    label: GDP based on PPP, Share of World
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: ratio
+    description: Share of world GDP based on purchasing power parities.
+    source_priority:
+      - imf_weo
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: imf_weo
+        source_series_code: PPPSH
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: PPP_CONVERSION_FACTOR
+    label: PPP Conversion Factor (EGP per International $)
+    domain: growth
+    frequency: annual
+    unit: EGP_per_intl_dollar
+    semantic_type: rate
+    description: "Purchasing power parity conversion factor: Egyptian pounds per international dollar."
+    source_priority:
+      - world_bank_wdi
+      - imf_weo
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: PA.NUS.PPP
+        source_unit: EGP_per_intl_dollar
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+      - source_id: imf_weo
+        source_series_code: PPPEX
+        source_unit: EGP_per_intl_dollar
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
+        annual_convention: source_defined
+
+  - indicator_code: GDP_DEFLATOR
+    label: GDP Deflator (Index)
+    domain: growth
+    frequency: annual
+    unit: index
+    semantic_type: index
+    description: GDP implicit price deflator index (base year varies by country in the World Bank series).
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GDP.DEFL.ZS
+        source_unit: index
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GNI_CURRENT_USD
+    label: Gross National Income (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross national income at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GNP.MKTP.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GNI_PER_CAPITA_USD
+    label: GNI per Capita (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD_per_person
+    semantic_type: flow
+    description: Gross national income per person at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GNP.PCAP.CD
+        source_unit: USD_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: TOTAL_CONSUMPTION_USD
+    label: Final Consumption Expenditure (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Final consumption expenditure at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.TOTL.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: TOTAL_CONSUMPTION_GDP
+    label: Final Consumption Expenditure (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Final consumption expenditure as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 150
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.TOTL.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: TOTAL_CONSUMPTION_REAL_USD
+    label: Final Consumption Expenditure (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Final consumption expenditure at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.TOTL.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: TOTAL_CONSUMPTION_GROWTH
+    label: Final Consumption Expenditure Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of final consumption expenditure.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.TOTL.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: HOUSEHOLD_CONSUMPTION_USD
+    label: Household Consumption Expenditure (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Households and non-profit institutions serving households final consumption expenditure at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.PRVT.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: HOUSEHOLD_CONSUMPTION_GDP
+    label: Household Consumption Expenditure (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Household final consumption expenditure as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 150
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.PRVT.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: HOUSEHOLD_CONSUMPTION_REAL_USD
+    label: Household Consumption Expenditure (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Household final consumption expenditure at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.PRVT.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: HOUSEHOLD_CONSUMPTION_GROWTH
+    label: Household Consumption Expenditure Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of household final consumption expenditure.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.PRVT.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: HOUSEHOLD_CONSUMPTION_PER_CAPITA_REAL
+    label: Household Consumption per Capita (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD_per_person
+    semantic_type: flow
+    description: Household final consumption expenditure per person at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.PRVT.PC.KD
+        source_unit: USD_per_person
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: GOVT_CONSUMPTION_USD
+    label: General Government Consumption Expenditure (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: General government final consumption expenditure at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.GOVT.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GOVT_CONSUMPTION_GDP
+    label: General Government Consumption Expenditure (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: General government final consumption expenditure as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.GOVT.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GOVT_CONSUMPTION_REAL_USD
+    label: General Government Consumption Expenditure (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: General government final consumption expenditure at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.GOVT.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: GOVT_CONSUMPTION_GROWTH
+    label: General Government Consumption Expenditure Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of general government final consumption expenditure.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.CON.GOVT.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_CAPITAL_FORMATION_USD
+    label: Gross Capital Formation (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross capital formation at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.TOTL.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_CAPITAL_FORMATION_GDP
+    label: Gross Capital Formation (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Gross capital formation as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 150
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.TOTL.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_CAPITAL_FORMATION_REAL_USD
+    label: Gross Capital Formation (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross capital formation at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.TOTL.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: GROSS_CAPITAL_FORMATION_GROWTH
+    label: Gross Capital Formation Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of gross capital formation.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.TOTL.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_FIXED_CAPITAL_FORMATION_USD
+    label: Gross Fixed Capital Formation (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross fixed capital formation at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.FTOT.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_FIXED_CAPITAL_FORMATION_GDP
+    label: Gross Fixed Capital Formation (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Gross fixed capital formation as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.FTOT.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_FIXED_CAPITAL_FORMATION_REAL_USD
+    label: Gross Fixed Capital Formation (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross fixed capital formation at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.FTOT.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: GROSS_FIXED_CAPITAL_FORMATION_GROWTH
+    label: Gross Fixed Capital Formation Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of gross fixed capital formation.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.FTOT.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: PRIVATE_FIXED_INVESTMENT_GDP
+    label: Private Gross Fixed Capital Formation (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Private sector gross fixed capital formation as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.GDI.FPRV.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: NET_EXPORTS_USD
+    label: Net Exports of Goods and Services (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: External balance on goods and services (exports minus imports) at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.RSB.GNFS.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: NET_EXPORTS_GDP
+    label: Net Exports of Goods and Services (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: External balance on goods and services (exports minus imports) as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 50
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.RSB.GNFS.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: TRADE_GDP
+    label: Trade (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Sum of exports and imports of goods and services as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 200
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NE.TRD.GNFS.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_SAVINGS_GDP
+    label: Gross Savings (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Gross savings as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GNS.ICTR.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: GROSS_SAVINGS_USD
+    label: Gross Savings (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Gross savings at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NY.GNS.ICTR.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: AGRICULTURE_VA_USD
+    label: Agriculture, Forestry and Fishing Value Added (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Agriculture, Forestry and Fishing value added at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.AGR.TOTL.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: AGRICULTURE_VA_GDP
+    label: Agriculture, Forestry and Fishing Value Added (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Agriculture, Forestry and Fishing value added as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.AGR.TOTL.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: AGRICULTURE_VA_REAL_USD
+    label: Agriculture, Forestry and Fishing Value Added (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Agriculture, Forestry and Fishing value added at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.AGR.TOTL.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: AGRICULTURE_VA_GROWTH
+    label: Agriculture, Forestry and Fishing Value Added Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of agriculture, forestry and fishing value added.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.AGR.TOTL.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: INDUSTRY_VA_USD
+    label: Industry Value Added (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Industry value added at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.TOTL.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: INDUSTRY_VA_GDP
+    label: Industry Value Added (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Industry value added as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.TOTL.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: INDUSTRY_VA_REAL_USD
+    label: Industry Value Added (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Industry value added at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.TOTL.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: INDUSTRY_VA_GROWTH
+    label: Industry Value Added Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of industry value added.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.TOTL.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MANUFACTURING_VA_USD
+    label: Manufacturing Value Added (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Manufacturing value added at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.MANF.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MANUFACTURING_VA_GDP
+    label: Manufacturing Value Added (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Manufacturing value added as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.MANF.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: MANUFACTURING_VA_REAL_USD
+    label: Manufacturing Value Added (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Manufacturing value added at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.MANF.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: MANUFACTURING_VA_GROWTH
+    label: Manufacturing Value Added Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of manufacturing value added.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.IND.MANF.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: SERVICES_VA_USD
+    label: Services Value Added (Current US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Services value added at current prices in US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.SRV.TOTL.CD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: SERVICES_VA_GDP
+    label: Services Value Added (% of GDP)
+    domain: growth
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Services value added as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.SRV.TOTL.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: SERVICES_VA_REAL_USD
+    label: Services Value Added (Constant 2015 US$)
+    domain: growth
+    frequency: annual
+    unit: USD
+    semantic_type: flow
+    description: Services value added at constant 2015 US dollars.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.SRV.TOTL.KD
+        source_unit: USD
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+        base_year: 2015
+
+  - indicator_code: SERVICES_VA_GROWTH
+    label: Services Value Added Growth
+    domain: growth
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Annual real growth rate of services value added.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 1
+      higher_is_worse: false
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: NV.SRV.TOTL.KD.ZG
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined

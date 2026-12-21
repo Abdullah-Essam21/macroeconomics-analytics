@@ -151,6 +151,21 @@ CANONICAL_UNITS: dict[str, str] = {
     "index": "index",
     "ratio": "ratio",
     "count": "count",
+    "intl_dollar": "intl_dollar",
+    "international_dollar": "intl_dollar",
+    "intl_dollar_per_person": "intl_dollar_per_person",
+    "international_dollar_per_person": "intl_dollar_per_person",
+    "egp_per_intl_dollar": "EGP_per_intl_dollar",
+    "egp_per_international_dollar": "EGP_per_intl_dollar",
+    "years": "years",
+    "year": "years",
+    "per_1000": "per_1000",
+    "per_100000": "per_100000",
+    "births_per_woman": "births_per_woman",
+    "kwh_per_person": "kWh_per_person",
+    "kg_oil_equivalent_per_person": "kg_oil_equivalent_per_person",
+    "per_100_people": "per_100_people",
+    "months": "months",
 }
 
 DOMAINS = frozenset({"growth", "prices", "labor", "financial", "external", "fiscal", "demographics"})

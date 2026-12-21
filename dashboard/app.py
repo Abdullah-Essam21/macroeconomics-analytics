@@ -15,9 +15,19 @@ from egypt_macro.dashboard.ui import (
     render_empty,
     render_metric_row,
     render_page_header,
+    render_page_indicator_slicer,
+    render_page_year_slicer,
     render_quality_and_provenance,
     render_sidebar_filters,
     require_data,
+)
+
+OVERVIEW_CODES = (
+    "GDP_REAL_GROWTH",
+    "CPI_INFLATION",
+    "UNEMPLOYMENT_RATE",
+    "EXCHANGE_RATE_EGP_USD",
+    "REAL_INTEREST_RATE",
 )
 
 
@@ -28,14 +38,21 @@ def main() -> None:
     ctx = build_filter_context(
         data,
         selection,
-        default_codes=(
-            "GDP_REAL_GROWTH",
-            "CPI_INFLATION",
-            "UNEMPLOYMENT_RATE",
-            "EXCHANGE_RATE_EGP_USD",
-            "REAL_INTEREST_RATE",
-        ),
+        default_codes=OVERVIEW_CODES,
     )
+
+    slicer_left, slicer_right = st.columns([1, 2])
+    with slicer_left:
+        ctx = render_page_year_slicer(ctx, key="overview")
+    with slicer_right:
+        selected_codes = render_page_indicator_slicer(
+            ctx,
+            data,
+            OVERVIEW_CODES,
+            key="overview",
+            default_codes=OVERVIEW_CODES,
+        )
+    selected_set = set(selected_codes)
 
     render_page_header(
         data,
@@ -84,7 +101,7 @@ def main() -> None:
 
     st.subheader("GDP Growth & Inflation Trend")
     trend_series: list[ChartSeries] = []
-    if ctx.in_scope("GDP_REAL_GROWTH"):
+    if ctx.in_scope("GDP_REAL_GROWTH") and "GDP_REAL_GROWTH" in selected_set:
         growth_frame = kpi_series_for(ctx, "real_gdp_growth", "GDP_REAL_GROWTH")
         if not growth_frame.is_empty():
             trend_series.append(
@@ -96,7 +113,7 @@ def main() -> None:
                     color=PALETTE[0],
                 )
             )
-    if ctx.in_scope("CPI_INFLATION"):
+    if ctx.in_scope("CPI_INFLATION") and "CPI_INFLATION" in selected_set:
         inflation_frame = kpi_series_for(ctx, "inflation", "CPI_INFLATION")
         if not inflation_frame.is_empty():
             trend_series.append(
@@ -126,7 +143,7 @@ def main() -> None:
 
     st.subheader("Inflation | FX | Real Interest Rate")
     macro_series: list[ChartSeries] = []
-    if ctx.in_scope("CPI_INFLATION"):
+    if ctx.in_scope("CPI_INFLATION") and "CPI_INFLATION" in selected_set:
         frame = kpi_series_for(ctx, "inflation", "CPI_INFLATION")
         if not frame.is_empty():
             macro_series.append(
@@ -138,7 +155,7 @@ def main() -> None:
                     color=PALETTE[1],
                 )
             )
-    if ctx.in_scope("REAL_INTEREST_RATE"):
+    if ctx.in_scope("REAL_INTEREST_RATE") and "REAL_INTEREST_RATE" in selected_set:
         frame = kpi_series_for(ctx, "real_interest_rate", "REAL_INTEREST_RATE")
         if not frame.is_empty():
             macro_series.append(
@@ -150,7 +167,7 @@ def main() -> None:
                     color=PALETTE[2],
                 )
             )
-    if ctx.in_scope("EXCHANGE_RATE_EGP_USD"):
+    if ctx.in_scope("EXCHANGE_RATE_EGP_USD") and "EXCHANGE_RATE_EGP_USD" in selected_set:
         frame = kpi_series_for(ctx, "exchange_rate_egp_usd", "EXCHANGE_RATE_EGP_USD")
         if not frame.is_empty():
             macro_series.append(

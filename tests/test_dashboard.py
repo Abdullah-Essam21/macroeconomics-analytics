@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import math
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -17,25 +18,38 @@ from streamlit.testing.v1 import AppTest
 from egypt_macro.config import Paths, get_paths
 from egypt_macro.dashboard.analytics import (
     add_period_labels,
+    align_series_by_period,
     build_relationship_long_frame,
+    correlation_matrix,
     distribution_values,
+    filter_year_window,
     fx_regime_for_date,
     fx_regimes_overlapping,
+    index_to_base,
+    ols_trendline,
     pair_analysis,
     relationship_indicator_options,
     rolling_pair_correlation,
     rolling_statistics,
 )
 from egypt_macro.dashboard.charts import (
+    PALETTE,
     ChartSeries,
+    bar_figure,
     build_line_figure,
     empty_figure,
     fx_regime_figure,
+    heatmap_figure,
     histogram_figure,
+    indexed_figure,
+    ranking_figure,
     relationship_scatter_figure,
+    relationship_scatter_trendline_figure,
     relationship_time_figure,
     rolling_correlation_figure,
     rolling_figure,
+    stacked_figure,
+    waterfall_figure,
 )
 from egypt_macro.dashboard.data import (
     DashboardData,
@@ -68,11 +82,16 @@ from egypt_macro.dashboard.formatting import (
     unit_label,
 )
 from egypt_macro.dashboard.ui import (
+    available_years,
     build_filter_context,
+    indicator_chart_series,
     kpi_series_for,
+    latest_indicator_frame,
     latest_kpi_for,
     latest_macro_for,
     macro_series_for,
+    narrow_context_years,
+    page_indicator_options,
 )
 from egypt_macro.io import read_json
 
@@ -103,6 +122,10 @@ PAGE_SCRIPTS = (
     DASHBOARD / "pages" / "2_External_Sector.py",
     DASHBOARD / "pages" / "3_Fiscal.py",
     DASHBOARD / "pages" / "4_Relationships.py",
+    DASHBOARD / "pages" / "5_GDP.py",
+    DASHBOARD / "pages" / "6_Financial.py",
+    DASHBOARD / "pages" / "7_Labor_and_Society.py",
+    DASHBOARD / "pages" / "8_Indicator_Explorer.py",
 )
 
 
@@ -287,12 +310,25 @@ def test_format_value_never_converts_missing_to_zero() -> None:
     assert format_value(1_234_567, "USD_per_person") == "$1,234,567.00"
     assert format_value(1_234.5, "EGP_per_USD") == "1,234.50 EGP/USD"
     assert format_value(12.345, "ratio") == "12.35"
+    assert format_value(395.9e9, "intl_dollar") == "Int'l $395.90B"
+    assert format_value(12_345, "intl_dollar_per_person") == "Int'l $12,345.00"
+    assert format_value(15.5, "EGP_per_intl_dollar") == "15.50 EGP/Int'l $"
+    assert format_value(72.3, "years") == "72.3 years"
+    assert format_value(25.3, "per_1000") == "25.3 per 1,000"
+    assert format_value(42.0, "per_100000") == "42.0 per 100,000"
+    assert format_value(2.85, "births_per_woman") == "2.85 births per woman"
+    assert format_value(2_000, "kWh_per_person") == "2,000 kWh per person"
+    assert format_value(850.5, "kg_oil_equivalent_per_person") == "850.5 kg oil eq. per person"
+    assert format_value(95.2, "per_100_people") == "95.2 per 100 people"
+    assert format_value(4.5, "months") == "4.5 months of imports"
     assert format_value(7.25, "unknown_unit") == "7.25"
     assert format_date(None) == "—"
     assert format_date(date(2024, 6, 30)) == "2024-06-30"
     assert badge_display("GREEN") == "🟢 GREEN"
     assert badge_display(None) == "—"
     assert unit_label("percent_gdp") == "% of GDP"
+    assert unit_label("intl_dollar_per_person") == "international $ per person"
+    assert unit_label("months") == "months of imports"
     assert unit_label(None) == ""
 
 
@@ -617,7 +653,11 @@ def test_selected_indicator_codes_respect_domain_and_explicit_indicators(
     fiscal = selected_indicator_codes(FilterSelection(domain="fiscal"), catalog)
     assert fiscal == (
         "GOV_BALANCE_GDP",
+        "GOV_CYCLICALLY_ADJUSTED_BALANCE_GDP",
+        "GOV_CYCLICALLY_ADJUSTED_PRIMARY_BALANCE_GDP",
         "GOV_EXPENDITURE_GDP",
+        "GOV_NET_DEBT_GDP",
+        "GOV_PRIMARY_BALANCE_GDP",
         "GOV_REVENUE_GDP",
         "PUBLIC_DEBT_GDP",
     )
@@ -1203,6 +1243,556 @@ def test_histogram_rolling_and_relationship_figures(
 
 
 # ---------------------------------------------------------------------------
+# Extended analytics: windowing, indexing, alignment, OLS and correlation
+# ---------------------------------------------------------------------------
+
+
+def test_filter_year_window_and_index_to_base_never_fill_or_fabricate() -> None:
+    frame = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, 10.0, "s1"),
+            (date(2021, 1, 1), date(2021, 12, 31), False, 15.0, "s1"),
+            (date(2022, 1, 1), date(2022, 12, 31), False, None, "s1"),
+        ]
+    )
+    windowed = filter_year_window(frame, 2021, 2022)
+    assert [int(value.year) for value in windowed["period_end"].to_list()] == [2021, 2022]
+    reversed_window = filter_year_window(frame, 2022, 2021)
+    assert reversed_window.equals(windowed)
+    assert filter_year_window(frame, 2015, 2016).is_empty()
+    assert filter_year_window(pl.DataFrame({"x": [1]}), 2020, 2021).height == 1
+
+    indexed = index_to_base(frame, base_period=2020)
+    assert indexed["indexed_value"].to_list()[0] == pytest.approx(100.0)
+    assert indexed["indexed_value"].to_list()[1] == pytest.approx(150.0)
+    assert indexed["indexed_value"].to_list()[2] is None
+
+    by_label = index_to_base(frame, base_period="2021")
+    assert by_label["indexed_value"].to_list()[0] == pytest.approx(66.6666666667)
+    assert by_label["indexed_value"].to_list()[1] == pytest.approx(100.0)
+
+    assert index_to_base(frame, base_period=2023)["indexed_value"].drop_nulls().is_empty()
+    negative = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, -10.0, "s1"),
+            (date(2021, 1, 1), date(2021, 12, 31), False, 10.0, "s1"),
+        ]
+    )
+    assert index_to_base(negative, base_period=2020)["indexed_value"].drop_nulls().is_empty()
+    duplicate_base = pl.concat([frame.head(1), frame.head(1)])
+    assert (
+        index_to_base(duplicate_base, base_period=2020)["indexed_value"].drop_nulls().is_empty()
+    )
+    assert index_to_base(pl.DataFrame(), base_period=2020).is_empty()
+
+
+def test_align_and_correlation_keep_full_identity_and_leave_missing_pairs_null() -> None:
+    series_a = _long_frame(
+        [
+            _obs("A", date(2020, 1, 1), date(2020, 12, 31), value=1.0),
+            _obs("A", date(2021, 1, 1), date(2021, 12, 31), value=2.0),
+            _obs("A", date(2022, 1, 1), date(2022, 12, 31), value=3.0),
+            _obs(
+                "A",
+                date(2023, 7, 1),
+                date(2024, 6, 30),
+                basis="FISCAL_YEAR",
+                fiscal_year=2024,
+                value=100.0,
+            ),
+        ]
+    )
+    series_b = _long_frame(
+        [
+            _obs("B", date(2020, 1, 1), date(2020, 12, 31), value=10.0),
+            _obs("B", date(2021, 1, 1), date(2021, 12, 31), value=20.0),
+            _obs("B", date(2022, 1, 1), date(2022, 12, 31), value=30.0),
+            _obs(
+                "B",
+                date(2023, 7, 1),
+                date(2024, 6, 30),
+                basis="FISCAL_YEAR",
+                fiscal_year=2024,
+                value=200.0,
+            ),
+        ]
+    )
+    aligned = align_series_by_period({"A": series_a, "B": series_b})
+    assert aligned["period_label"].to_list() == ["2020", "2021", "2022", "FY2024"]
+    assert aligned["A"].to_list() == [1.0, 2.0, 3.0, 100.0]
+    assert aligned["B"].to_list() == [10.0, 20.0, 30.0, 200.0]
+    assert set(aligned["calendar_basis"].to_list()) == {"CALENDAR_YEAR", "FISCAL_YEAR"}
+
+    partial = align_series_by_period(
+        {
+            "A": series_a,
+            "B": _long_frame(
+                [
+                    _obs("B", date(2020, 1, 1), date(2020, 12, 31), value=10.0),
+                    _obs(
+                        "B",
+                        date(2023, 7, 1),
+                        date(2024, 6, 30),
+                        basis="FISCAL_YEAR",
+                        fiscal_year=2024,
+                        value=200.0,
+                    ),
+                ]
+            ),
+        }
+    )
+    assert partial["B"].to_list() == [10.0, None, None, 200.0]
+    assert align_series_by_period({}).is_empty()
+
+    rows = [
+        _obs("A", date(2020, 1, 1), date(2020, 12, 31), value=1.0),
+        _obs("A", date(2021, 1, 1), date(2021, 12, 31), value=2.0),
+        _obs("A", date(2022, 1, 1), date(2022, 12, 31), value=3.0),
+        _obs("B", date(2021, 1, 1), date(2021, 12, 31), value=10.0),
+        _obs("B", date(2022, 1, 1), date(2022, 12, 31), value=20.0),
+        _obs("B", date(2023, 1, 1), date(2023, 12, 31), value=30.0),
+        _obs("C", date(2019, 1, 1), date(2019, 12, 31), value=5.0),
+    ]
+    matrix = correlation_matrix(_long_frame(rows), ["A", "B", "C"])
+    assert matrix["indicator_code"].to_list() == ["A", "B", "C"]
+    row_a = matrix.filter(pl.col("indicator_code") == "A").row(0, named=True)
+    row_b = matrix.filter(pl.col("indicator_code") == "B").row(0, named=True)
+    row_c = matrix.filter(pl.col("indicator_code") == "C").row(0, named=True)
+    assert row_a["A"] == 1.0
+    assert row_a["B"] == pytest.approx(1.0)
+    assert row_a["C"] is None
+    assert row_b["A"] == pytest.approx(1.0)
+    assert row_b["B"] == 1.0
+    assert row_b["C"] is None
+    assert row_c["A"] is None
+    assert row_c["B"] is None
+    assert row_c["C"] == 1.0
+
+    missing = correlation_matrix(_long_frame(rows), ["A", "D"])
+    row_d = missing.filter(pl.col("indicator_code") == "D").row(0, named=True)
+    assert row_d["A"] is None
+    assert row_d["D"] is None
+    empty_matrix = correlation_matrix(pl.DataFrame(), ["A", "B"])
+    assert empty_matrix["indicator_code"].to_list() == ["A", "B"]
+    assert empty_matrix["A"].to_list() == [None, None]
+
+
+def test_ols_trendline_is_pairwise_complete_and_rejects_degenerate_inputs() -> None:
+    trend = ols_trendline([1.0, 2.0, 3.0], [2.0, 4.0, 6.0])
+    assert trend.available
+    assert trend.slope == pytest.approx(2.0)
+    assert trend.intercept == pytest.approx(0.0)
+    assert trend.r_squared == pytest.approx(1.0)
+    assert trend.n == 3
+    assert trend.predict(4.0) == pytest.approx(8.0)
+
+    with_nulls = ols_trendline([1.0, None, 3.0], [2.0, 100.0, 6.0])
+    assert with_nulls.n == 2
+    assert with_nulls.slope == pytest.approx(2.0)
+    single = ols_trendline([1.0], [2.0])
+    assert not single.available
+    assert single.n == 1
+    assert single.predict(1.0) is None
+    vertical = ols_trendline([2.0, 2.0], [1.0, 3.0])
+    assert not vertical.available
+    assert vertical.n == 2
+    flat = ols_trendline([1.0, 2.0], [5.0, 5.0])
+    assert flat.available
+    assert flat.slope == pytest.approx(0.0)
+    assert flat.r_squared is None
+
+
+# ---------------------------------------------------------------------------
+# Extended charts: bars, ranking, stacked, indexed, heatmap, waterfall, trendline
+# ---------------------------------------------------------------------------
+
+
+def test_bar_ranking_and_waterfall_figures_style_forecasts_and_gaps() -> None:
+    frame = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, 10.0, "s1"),
+            (date(2021, 1, 1), date(2021, 12, 31), False, 30.0, "s2"),
+            (date(2022, 1, 1), date(2022, 12, 31), True, -5.0, "s1"),
+            (date(2023, 1, 1), date(2023, 12, 31), False, None, "s1"),
+        ]
+    )
+    fig = bar_figure(frame, name="Balance", unit="percent", color_by_sign=True)
+    assert len(fig.data) == 2
+    actual, forecast = fig.data
+    assert actual.name == "Balance"
+    assert list(actual.x) == ["2020", "2021"]
+    assert list(actual.y) == [10.0, 30.0]
+    assert list(actual.marker.color) == [PALETTE[0], PALETTE[0]]
+    assert actual.customdata[1] == [
+        "2021",
+        "30.00%",
+        "Actual",
+        "s2",
+        "2026-01-01",
+    ]
+    assert forecast.name == "Balance (forecast)"
+    assert list(forecast.x) == ["2022"]
+    assert list(forecast.y) == [-5.0]
+    assert forecast.marker.pattern.shape == "/"
+    assert forecast.marker.opacity == pytest.approx(0.65)
+    assert list(forecast.marker.color) == [PALETTE[1]]
+    assert forecast.customdata[0] == [
+        "2022",
+        "-5.00%",
+        "Forecast",
+        "s1",
+        "2026-01-01",
+    ]
+    assert fig.layout.showlegend is True
+    empty_bar = bar_figure(frame.head(0))
+    assert len(empty_bar.data) == 0
+    assert empty_bar.layout.annotations[0].text == "No observed values to chart."
+
+    ranking_source = pl.DataFrame(
+        {
+            "label": ["A", "B", "C"],
+            "value": [1.0, 3.0, 2.0],
+            "period_label": ["2020", "2020", "2020"],
+            "is_forecast": [False, False, False],
+        }
+    )
+    rank = ranking_figure(ranking_source, label_column="label", top_n=2)
+    assert len(rank.data) == 1
+    assert rank.data[0].orientation == "h"
+    assert list(rank.data[0].y) == ["C", "B"]
+    assert list(rank.data[0].x) == [2.0, 3.0]
+    assert (
+        ranking_figure(pl.DataFrame()).layout.annotations[0].text
+        == "No observed values to rank."
+    )
+
+    steps = [
+        {
+            "label": "Revenue (FY2024)",
+            "value": 25.0,
+            "measure": "absolute",
+            "is_forecast": False,
+            "unit": "percent_gdp",
+        },
+        {
+            "label": "Expenditure",
+            "value": -31.5,
+            "measure": "relative",
+            "is_forecast": False,
+            "unit": "percent_gdp",
+        },
+        {
+            "label": "Fiscal balance",
+            "value": -6.5,
+            "measure": "total",
+            "is_forecast": False,
+            "unit": "percent_gdp",
+        },
+    ]
+    waterfall = waterfall_figure(steps)
+    assert len(waterfall.data) == 1
+    assert waterfall.data[0].type == "waterfall"
+    assert list(waterfall.data[0].x) == [
+        "Revenue (FY2024)",
+        "Expenditure",
+        "Fiscal balance",
+    ]
+    assert list(waterfall.data[0].y) == [25.0, -31.5, -6.5]
+    assert list(waterfall.data[0].measure) == ["absolute", "relative", "total"]
+
+    missing_step = waterfall_figure(
+        [*steps[:2], {"label": "Fiscal balance", "value": None, "measure": "total"}]
+    )
+    assert len(missing_step.data) == 0
+    assert (
+        missing_step.layout.annotations[0].text
+        == "A waterfall requires observed values for every step."
+    )
+    forecast_waterfall = waterfall_figure(
+        [{**steps[0], "is_forecast": True}, *steps[1:]]
+    )
+    assert next(iter(forecast_waterfall.data[0].x)) == "Revenue (FY2024) (forecast)"
+    assert any(
+        "projections" in annotation.text
+        for annotation in forecast_waterfall.layout.annotations
+    )
+    assert (
+        waterfall_figure([]).layout.annotations[0].text
+        == "No complete period is available for the waterfall."
+    )
+
+
+def test_stacked_indexed_and_heatmap_figures_require_complete_observed_periods() -> None:
+    frame_a = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, 1.0, "s1"),
+            (date(2021, 1, 1), date(2021, 12, 31), False, 2.0, "s1"),
+            (date(2022, 1, 1), date(2022, 12, 31), False, 3.0, "s1"),
+            (date(2023, 1, 1), date(2023, 12, 31), True, 4.0, "s1"),
+        ]
+    )
+    frame_b = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, 4.0, "s1"),
+            (date(2022, 1, 1), date(2022, 12, 31), False, 6.0, "s1"),
+        ]
+    )
+    series_a = ChartSeries(frame=frame_a, name="A", unit="percent")
+    series_b = ChartSeries(frame=frame_b, name="B", unit="percent")
+    stacked_bar = stacked_figure([series_a, series_b], kind="bar")
+    assert stacked_bar.layout.barmode == "stack"
+    assert len(stacked_bar.data) == 2
+    assert [_trace_years(trace) for trace in stacked_bar.data] == [
+        [2020, 2022],
+        [2020, 2022],
+    ]
+    assert list(stacked_bar.data[0].y) == [1.0, 3.0]
+    assert list(stacked_bar.data[1].y) == [4.0, 6.0]
+    assert all(
+        "2021" not in [row[0] for row in trace.customdata]
+        and "2023" not in [row[0] for row in trace.customdata]
+        for trace in stacked_bar.data
+    )
+    no_overlap = stacked_figure(
+        [
+            ChartSeries(
+                frame=_chart_frame([(date(2021, 1, 1), date(2021, 12, 31), False, 1.0, "s1")]),
+                name="A",
+            ),
+            ChartSeries(frame=frame_b, name="B"),
+        ],
+        kind="bar",
+    )
+    assert len(no_overlap.data) == 0
+    assert (
+        no_overlap.layout.annotations[0].text
+        == "No complete periods with all components observed."
+    )
+
+    full_a = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, 1.0, "s1"),
+            (date(2021, 1, 1), date(2021, 12, 31), False, 2.0, "s1"),
+            (date(2022, 1, 1), date(2022, 12, 31), True, 3.0, "s1"),
+        ]
+    )
+    full_b = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, 4.0, "s1"),
+            (date(2021, 1, 1), date(2021, 12, 31), False, 5.0, "s1"),
+            (date(2022, 1, 1), date(2022, 12, 31), True, 6.0, "s1"),
+        ]
+    )
+    area = stacked_figure(
+        [ChartSeries(full_a, "A"), ChartSeries(full_b, "B")],
+        kind="area",
+    )
+    assert [trace.name for trace in area.data] == [
+        "A",
+        "A (forecast)",
+        "B",
+        "B (forecast)",
+    ]
+    assert [trace.line.dash for trace in area.data] == ["solid", "dash", "solid", "dash"]
+    assert all(trace.stackgroup == "one" for trace in area.data)
+    assert all(trace.connectgaps is False for trace in area.data)
+    with pytest.raises(ValueError, match="kind must be 'area' or 'bar'"):
+        stacked_figure([series_a], kind="line")
+    assert (
+        stacked_figure([]).layout.annotations[0].text
+        == "No observations match the current filters."
+    )
+
+    indexed_a = _chart_frame(
+        [
+            (date(2020, 1, 1), date(2020, 12, 31), False, 10.0, "s1"),
+            (date(2021, 1, 1), date(2021, 12, 31), False, 15.0, "s1"),
+            (date(2022, 1, 1), date(2022, 12, 31), False, 20.0, "s1"),
+        ]
+    )
+    indexed_b = _chart_frame(
+        [
+            (date(2021, 1, 1), date(2021, 12, 31), False, 5.0, "s1"),
+            (date(2022, 1, 1), date(2022, 12, 31), False, 10.0, "s1"),
+        ]
+    )
+    indexed = indexed_figure(
+        [ChartSeries(indexed_a, "A", unit="percent"), ChartSeries(indexed_b, "B")],
+        base_period=2020,
+    )
+    assert len(indexed.data) == 1
+    assert indexed.data[0].name == "A (index)"
+    assert list(indexed.data[0].y) == pytest.approx([100.0, 150.0, 200.0])
+    no_base = indexed_figure([ChartSeries(indexed_b, "B")], base_period=2020)
+    assert len(no_base.data) == 0
+    assert (
+        "No series has an observed value for the base period 2020."
+        in no_base.layout.annotations[0].text
+    )
+
+    matrix = pl.DataFrame(
+        {
+            "indicator_code": ["A", "B"],
+            "A": [1.0, None],
+            "B": [None, 1.0],
+        }
+    )
+    heatmap = heatmap_figure(matrix, labels={"A": "Alpha", "B": "Beta"}, title="Corr")
+    assert len(heatmap.data) == 1
+    trace = heatmap.data[0]
+    assert trace.type == "heatmap"
+    assert list(trace.x) == ["Alpha", "Beta"]
+    assert list(trace.y) == ["Alpha", "Beta"]
+    assert math.isnan(trace.z[0][1])
+    assert list(trace.text[0]) == ["1.00", ""]
+    assert trace.hoverongaps is False
+    assert "%{y} x %{x}: %{z:.3f}" in trace.hovertemplate
+    no_correlations = heatmap_figure(pl.DataFrame({"indicator_code": ["A"], "A": [None]}))
+    assert (
+        no_correlations.layout.annotations[0].text
+        == "No pairwise-complete correlations are available."
+    )
+    assert (
+        heatmap_figure(pl.DataFrame()).layout.annotations[0].text
+        == "No correlation matrix is available for this selection."
+    )
+
+
+def test_relationship_scatter_trendline_adds_descriptive_ols_line(
+    published_data: DashboardData,
+) -> None:
+    long_frame = build_relationship_long_frame(published_data.snapshot)
+    result = pair_analysis(
+        long_frame,
+        "CPI_INFLATION",
+        "REAL_INTEREST_RATE",
+        selection=FilterSelection(),
+        basis="CALENDAR_YEAR",
+    )
+    fig = relationship_scatter_trendline_figure(
+        result.pairs,
+        x_label="Inflation",
+        y_label="Real Rate",
+        x_unit="percent",
+        y_unit="percent",
+    )
+    assert len(fig.data) == 2
+    assert fig.data[0].type == "scatter"
+    assert fig.data[1].name == "OLS trendline"
+    assert fig.data[1].line.dash == "dash"
+    assert list(fig.data[1].x) == [10.0, 30.0]
+    assert list(fig.data[1].y) == pytest.approx(
+        [4.333333333333333, -5.666666666666667]
+    )
+    assert any(
+        "OLS:" in annotation.text
+        and "N = 3" in annotation.text
+        and "0.949" in annotation.text
+        for annotation in fig.layout.annotations
+    )
+    single = relationship_scatter_trendline_figure(
+        result.pairs.head(1),
+        x_label="Inflation",
+        y_label="Real Rate",
+    )
+    assert len(single.data) == 1
+    no_pairs = relationship_scatter_trendline_figure(
+        result.pairs.head(0),
+        x_label="Inflation",
+        y_label="Real Rate",
+    )
+    assert len(no_pairs.data) == 0
+
+
+# ---------------------------------------------------------------------------
+# Page-level slicer helpers
+# ---------------------------------------------------------------------------
+
+
+def test_page_slicer_helpers_narrow_scope_and_years_without_mixing_bases(
+    published_data: DashboardData,
+) -> None:
+    data = published_data
+    ctx = build_filter_context(data, FilterSelection())
+    assert available_years(ctx) == (2020, 2022)
+    narrowed = narrow_context_years(ctx, 2021, 2021)
+    assert narrowed.basis == "CALENDAR_YEAR"
+    assert narrowed.indicator_codes == ctx.indicator_codes
+    assert set(narrowed.macro["period_end"].dt.year().to_list()) == {2021}
+    assert set(narrowed.kpi["period_end"].dt.year().to_list()) == {2021}
+    assert narrowed.macro.height == 2
+    assert narrowed.kpi.height == 1
+    assert ctx.macro.height == 6
+    assert (
+        set(narrow_context_years(ctx, 2021, 2020).macro["period_end"].dt.year().to_list())
+        == {2020, 2021}
+    )
+
+    global_narrow = build_filter_context(
+        data,
+        FilterSelection(date_start=date(2021, 1, 1), date_end=date(2022, 12, 31)),
+    )
+    assert available_years(global_narrow) == (2021, 2022)
+    not_widened = narrow_context_years(global_narrow, 2015, 2022)
+    assert not_widened.selection.date_start == global_narrow.selection.date_start
+    assert not_widened.selection.date_end == global_narrow.selection.date_end
+    assert set(not_widened.macro["period_end"].dt.year().to_list()) == {2021, 2022}
+    disjoint = narrow_context_years(ctx, 1990, 1990)
+    assert disjoint.selection.date_start == disjoint.selection.date_end
+    assert disjoint.macro.is_empty()
+
+    fiscal = build_filter_context(
+        data,
+        FilterSelection(basis_choice="FISCAL_YEAR"),
+        default_codes=("GOV_BALANCE_GDP",),
+    )
+    assert available_years(fiscal) == (2021, 2022)
+    fiscal_2021 = narrow_context_years(fiscal, 2021, 2021)
+    assert fiscal_2021.basis == "FISCAL_YEAR"
+    assert macro_series_for(fiscal_2021, "GOV_BALANCE_GDP")["period_label"].to_list() == [
+        "FY2021"
+    ]
+    assert "fiscal_year" in fiscal_2021.kpi.columns
+    assert set(fiscal_2021.kpi["fiscal_year"].to_list()) == {2021}
+    fiscal_narrow = narrow_context_years(fiscal, 2022, 2022)
+    assert fiscal_narrow.basis == "FISCAL_YEAR"
+    assert fiscal_narrow.selection.basis_choice == "FISCAL_YEAR"
+    assert macro_series_for(fiscal_narrow, "GOV_BALANCE_GDP")["period_label"].to_list() == [
+        "FY2022"
+    ]
+
+    assert page_indicator_options(
+        ctx, ("CPI_INFLATION", "GOV_BALANCE_GDP", "CPI_INFLATION", "UNKNOWN")
+    ) == ["CPI_INFLATION", "GOV_BALANCE_GDP"]
+    fiscal_domain = build_filter_context(data, FilterSelection(domain="fiscal"))
+    assert page_indicator_options(
+        fiscal_domain, ("CPI_INFLATION", "GOV_BALANCE_GDP", "PUBLIC_DEBT_GDP")
+    ) == ["GOV_BALANCE_GDP", "PUBLIC_DEBT_GDP"]
+    explicit = build_filter_context(
+        data, FilterSelection(indicators=("CPI_INFLATION",))
+    )
+    assert page_indicator_options(
+        explicit, ("CPI_INFLATION", "NOMINAL_INTEREST_RATE")
+    ) == ["CPI_INFLATION"]
+
+    series = indicator_chart_series(ctx, data, "CPI_INFLATION")
+    assert series is not None
+    assert series.name == "Consumer Price Inflation"
+    assert series.unit == "percent"
+    assert series.frame.height == 3
+    assert indicator_chart_series(ctx, data, "GDP_REAL_GROWTH") is None
+    latest = latest_indicator_frame(
+        ctx, data, ("CPI_INFLATION", "NOMINAL_INTEREST_RATE", "GDP_REAL_GROWTH")
+    )
+    assert latest["indicator_code"].to_list() == ["CPI_INFLATION", "NOMINAL_INTEREST_RATE"]
+    assert latest["value"].to_list() == [30.0, 25.0]
+    assert latest["period_label"].to_list() == ["2022", "2022"]
+    assert latest["is_forecast"].to_list() == [False, False]
+    assert latest["source_id"].to_list() == ["capmas", "cbe"]
+    assert latest_indicator_frame(ctx, data, ("GDP_REAL_GROWTH",)).is_empty()
+
+
+# ---------------------------------------------------------------------------
 # Streamlit AppTest smoke and interaction tests
 # ---------------------------------------------------------------------------
 
@@ -1492,3 +2082,336 @@ def test_dashboard_without_manifest_shows_actionable_error(
     assert not page.exception
     assert not page.title
     assert "Published data is not available" in page.error[0].value
+
+
+def test_overview_page_slicers_gate_charts_and_narrow_years(
+    published_app_root: Paths,
+) -> None:
+    at = _app_test(DASHBOARD / "app.py")
+    assert not at.exception
+    indicator_box = at.multiselect(key="page_indicators_overview")
+    assert list(indicator_box.value) == [
+        "GDP_REAL_GROWTH",
+        "CPI_INFLATION",
+        "UNEMPLOYMENT_RATE",
+        "EXCHANGE_RATE_EGP_USD",
+        "REAL_INTEREST_RATE",
+    ]
+    initial_metrics = [(metric.label, metric.value) for metric in at.metric]
+    assert initial_metrics == [
+        ("GDP Growth", "—"),
+        ("Inflation", "30.00%"),
+        ("Unemployment", "—"),
+        ("Exchange Rate", "—"),
+    ]
+
+    at.slider(key="page_year_range_overview").set_range(2020, 2020).run()
+    assert not at.exception
+    assert [(metric.label, metric.value) for metric in at.metric] == [
+        ("GDP Growth", "—"),
+        ("Inflation", "10.00%"),
+        ("Unemployment", "—"),
+        ("Exchange Rate", "—"),
+    ]
+    assert any(
+        "Basis: **Calendar year (CY)**" in caption.value for caption in at.caption
+    )
+
+    at.slider(key="page_year_range_overview").set_range(2020, 2022).run()
+    at.multiselect(key="page_indicators_overview").set_value(
+        ["REAL_INTEREST_RATE"]
+    ).run()
+    assert not at.exception
+    assert [(metric.label, metric.value) for metric in at.metric] == initial_metrics
+    assert "No GDP growth or inflation observations match the current filters." in [
+        info.value for info in at.info
+    ]
+    assert len(at.get("plotly_chart")) == 1
+
+    at.multiselect(key="page_indicators_overview").set_value([]).run()
+    assert not at.exception
+    assert [(metric.label, metric.value) for metric in at.metric] == initial_metrics
+    assert (
+        "No inflation, exchange-rate or real-interest-rate observations match the current filters."
+        in [info.value for info in at.info]
+    )
+    assert len(at.get("plotly_chart")) == 0
+
+    # Sidebar indicator narrowing prunes stale page-slicer state and falls back
+    # to the remaining in-scope default instead of leaving an empty selection.
+    at.multiselect(key="page_indicators_overview").set_value(
+        ["CPI_INFLATION"]
+    ).run()
+    at.multiselect(key="filter_indicators").select("REAL_INTEREST_RATE").run()
+    assert not at.exception
+    assert list(at.multiselect(key="page_indicators_overview").value) == [
+        "REAL_INTEREST_RATE"
+    ]
+    del at
+    gc.collect()
+
+
+def test_growth_fiscal_and_relationships_page_slicers_preserve_contracts(
+    published_app_root: Paths,
+) -> None:
+    growth = _app_test(DASHBOARD / "pages" / "1_Growth_and_Prices.py")
+    assert not growth.exception
+    assert growth.slider(key="page_year_range_growth_prices") is not None
+    assert growth.multiselect(key="page_indicators_growth_prices") is not None
+    growth.slider(key="page_year_range_growth_prices").set_range(2020, 2020).run()
+    assert not growth.exception
+    assert any(
+        "Latest: 2020" in caption.value and "10.00%" in caption.value
+        for caption in growth.caption
+    )
+    growth.multiselect(key="page_indicators_growth_prices").set_value(
+        ["CPI_INFLATION"]
+    ).run()
+    assert not growth.exception
+    growth_infos = [info.value for info in growth.info]
+    assert "No real GDP growth observations match the current filters." in growth_infos
+    assert any(
+        "No Consumer Price Index or GDP deflator observations match the current filters."
+        in text
+        for text in growth_infos
+    )
+    assert {box.key for box in growth.selectbox} >= {
+        "growth_stats_metric",
+        "growth_rolling_window",
+        "filter_frequency",
+    }
+    assert growth.selectbox(key="growth_stats_metric").value == "Inflation"
+    assert growth.selectbox(key="growth_rolling_window").value == 3
+    del growth
+    gc.collect()
+
+    fiscal = _app_test(DASHBOARD / "pages" / "3_Fiscal.py")
+    assert not fiscal.exception
+    assert len(fiscal.metric) == 4
+    fiscal.slider(key="page_year_range_fiscal").set_range(2021, 2021).run()
+    assert not fiscal.exception
+    assert [(metric.label, metric.value) for metric in fiscal.metric] == [
+        ("General Government Revenue (% of GDP)", "—"),
+        ("General Government Expenditure (% of GDP)", "—"),
+        ("General Government Balance (% of GDP)", "-8.50% of GDP"),
+        ("General Government Gross Debt (% of GDP)", "—"),
+    ]
+    assert any("FY2021" in caption.value for caption in fiscal.caption)
+    fiscal.slider(key="page_year_range_fiscal").set_range(2021, 2022).run()
+    fiscal.multiselect(key="page_indicators_fiscal").set_value(
+        ["GOV_BALANCE_GDP"]
+    ).run()
+    assert not fiscal.exception
+    assert len(fiscal.metric) == 4
+    assert dict((metric.label, metric.value) for metric in fiscal.metric)[
+        "General Government Balance (% of GDP)"
+    ] == ("-6.50% of GDP")
+    fiscal_infos = [info.value for info in fiscal.info]
+    assert "No revenue or expenditure observations match the current filters." in fiscal_infos
+    assert any(
+        "waterfall requires observed revenue, expenditure and fiscal balance" in text
+        for text in fiscal_infos
+    )
+    del fiscal
+    gc.collect()
+
+    relationships = _app_test(DASHBOARD / "pages" / "4_Relationships.py")
+    assert not relationships.exception
+    heatmap_box = relationships.multiselect(key="relationship_heatmap_indicators")
+    assert set(heatmap_box.value) == {
+        "CPI_INFLATION",
+        "NOMINAL_INTEREST_RATE",
+        "REAL_INTEREST_RATE",
+        "EXACT_EX_POST_REAL_RATE",
+    }
+    assert len(relationships.metric) == 5
+    assert len(relationships.get("plotly_chart")) >= 4
+    relationships.multiselect(key="relationship_heatmap_indicators").set_value(
+        ["CPI_INFLATION", "REAL_INTEREST_RATE"]
+    ).run()
+    assert not relationships.exception
+    metrics = {metric.label: metric.value for metric in relationships.metric}
+    assert metrics["Paired observations (N)"] == "3"
+    assert len(relationships.metric) == 5
+    assert not relationships.warning
+    assert len(relationships.get("plotly_chart")) >= 4
+
+    relationships.slider(key="page_year_range_relationships").set_range(2021, 2022).run()
+    assert not relationships.exception
+    metrics = {metric.label: metric.value for metric in relationships.metric}
+    assert metrics["Paired observations (N)"] == "2"
+    assert metrics["Pearson correlation"] != "—"
+    assert len(relationships.metric) == 5
+
+    relationships.multiselect(key="relationship_heatmap_indicators").set_value([]).run()
+    assert not relationships.exception
+    assert (
+        "Select at least one indicator to draw the correlation heatmap."
+        in [info.value for info in relationships.info]
+    )
+    del relationships
+    gc.collect()
+
+
+def test_new_gdp_labor_financial_and_explorer_pages_respond_to_slicers(
+    published_app_root: Paths,
+) -> None:
+    financial = _app_test(DASHBOARD / "pages" / "6_Financial.py")
+    assert not financial.exception
+    assert [metric.label for metric in financial.metric] == [
+        "Nominal Interest Rate",
+        "CPI Inflation",
+        "Real Interest Rate (Nominal minus Inflation)",
+        "Exact Ex-Post Fisher Real Rate",
+    ]
+    assert [metric.value for metric in financial.metric] == [
+        "25.00%",
+        "30.00%",
+        "-5.00%",
+        "-3.85%",
+    ]
+    financial_info = [info.value for info in financial.info]
+    assert any(
+        "real_interest_rate = nominal_interest_rate - inflation" in text
+        and "((1 + nominal/100) / (1 + inflation/100) - 1) * 100" in text
+        for text in financial_info
+    )
+    financial_captions = [caption.value for caption in financial.caption]
+    assert any(
+        "Primary real interest rate = nominal interest rate minus CPI inflation." in text
+        for text in financial_captions
+    )
+    assert any(
+        "Exact ex-post Fisher rate = ((1 + nominal/100) / (1 + inflation/100) - 1) * 100."
+        in text
+        for text in financial_captions
+    )
+    financial.slider(key="page_year_range_financial").set_range(2020, 2020).run()
+    assert not financial.exception
+    assert [metric.value for metric in financial.metric] == [
+        "15.00%",
+        "10.00%",
+        "5.00%",
+        "4.55%",
+    ]
+    financial.slider(key="page_year_range_financial").set_range(2020, 2022).run()
+    financial.multiselect(key="page_indicators_financial").set_value(
+        ["CPI_INFLATION"]
+    ).run()
+    assert not financial.exception
+    assert [metric.value for metric in financial.metric] == [
+        "25.00%",
+        "30.00%",
+        "-5.00%",
+        "-3.85%",
+    ]
+    assert (
+        "No real-interest-rate observations match the current filters. The primary rate "
+        "requires both nominal interest rate and CPI inflation observations."
+        in [info.value for info in financial.info]
+    )
+    del financial
+    gc.collect()
+
+    gdp = _app_test(DASHBOARD / "pages" / "5_GDP.py")
+    assert not gdp.exception
+    assert [title.value for title in gdp.title] == ["GDP & National Accounts"]
+    assert len(gdp.metric) == 4
+    assert gdp.slider(key="page_year_range_gdp") is not None
+    assert any(
+        "GDP_REAL_GROWTH" in option
+        for option in gdp.multiselect(key="page_indicators_gdp").options
+    )
+    gdp.slider(key="page_year_range_gdp").set_range(2020, 2020).run()
+    gdp.multiselect(key="page_indicators_gdp").set_value(
+        ["GDP_REAL_GROWTH"]
+    ).run()
+    assert not gdp.exception
+    assert len(gdp.metric) == 4
+    gdp_infos = [info.value for info in gdp.info]
+    assert "No latest expenditure share observations are available to rank." in gdp_infos
+    assert (
+        "Select one or more GDP level indicators to draw an indexed comparison."
+        in gdp_infos
+    )
+    del gdp
+    gc.collect()
+
+    labor = _app_test(DASHBOARD / "pages" / "7_Labor_and_Society.py")
+    assert not labor.exception
+    assert [title.value for title in labor.title] == ["Labor & Society"]
+    assert len(labor.metric) == 4
+    assert all(metric.value == "—" for metric in labor.metric)
+    assert "No unemployment observations match the current filters." in [
+        info.value for info in labor.info
+    ]
+    labor.slider(key="page_year_range_labor_society").set_range(2020, 2020).run()
+    labor.multiselect(key="page_indicators_labor_society").set_value(
+        ["POPULATION"]
+    ).run()
+    assert not labor.exception
+    assert len(labor.metric) == 4
+    assert (
+        "No latest labor or society observations match the current filters."
+        in [info.value for info in labor.info]
+    )
+    del labor
+    gc.collect()
+
+    explorer = _app_test(DASHBOARD / "pages" / "8_Indicator_Explorer.py")
+    assert not explorer.exception
+    assert [title.value for title in explorer.title] == ["Indicator Explorer"]
+    indicator_box = explorer.multiselect(key="page_indicators_indicator_explorer")
+    assert list(indicator_box.value) == ["CPI_INFLATION"]
+    assert len(indicator_box.options) == 2
+    assert explorer.selectbox(key="explorer_chart_type").value == "Line chart"
+    assert len(explorer.get("plotly_chart")) == 1
+    assert len(explorer.dataframe) >= 1
+
+    for chart_label in (
+        "Bar chart (one indicator)",
+        "Distribution / histogram (one indicator)",
+        "Latest-value ranking (grouped by unit)",
+        "Correlation heatmap",
+        "Stacked bar (complete periods)",
+    ):
+        explorer.selectbox(key="explorer_chart_type").set_value(chart_label).run()
+        assert not explorer.exception, chart_label
+
+    explorer.multiselect(key="page_indicators_indicator_explorer").set_value(
+        ["CPI_INFLATION", "NOMINAL_INTEREST_RATE"]
+    ).run()
+    assert not explorer.exception
+    explorer.selectbox(key="explorer_chart_type").set_value(
+        "Stacked area (complete periods)"
+    ).run()
+    assert not explorer.exception
+    assert len(explorer.get("plotly_chart")) >= 1
+
+    explorer.selectbox(key="explorer_chart_type").set_value(
+        "Indexed comparison (base year = 100)"
+    ).run()
+    assert not explorer.exception
+    assert explorer.selectbox(key="explorer_index_base_year").value == 2020
+    explorer.selectbox(key="explorer_index_base_year").set_value(2021).run()
+    assert not explorer.exception
+    assert len(explorer.get("plotly_chart")) == 1
+
+    explorer.selectbox(key="explorer_chart_type").set_value(
+        "Bar chart (one indicator)"
+    ).run()
+    assert not explorer.exception
+    explorer.selectbox(key="explorer_single_indicator").set_value(
+        "NOMINAL_INTEREST_RATE"
+    ).run()
+    assert not explorer.exception
+    explorer.multiselect(key="page_indicators_indicator_explorer").set_value(
+        ["CPI_INFLATION"]
+    ).run()
+    assert not explorer.exception
+    assert (
+        explorer.selectbox(key="explorer_single_indicator").value == "CPI_INFLATION"
+    )
+    del explorer
+    gc.collect()
+

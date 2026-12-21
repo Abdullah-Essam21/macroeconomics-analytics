@@ -29,14 +29,21 @@ __all__ = [
     "DERIVED_RELATIONSHIP_INDICATORS",
     "LatestValue",
     "PairResult",
+    "TrendlineResult",
     "add_period_labels",
+    "align_series_by_period",
     "build_relationship_long_frame",
+    "correlation_matrix",
     "distribution_values",
+    "filter_year_window",
     "fx_regime_for_date",
     "fx_regimes_overlapping",
+    "index_to_base",
     "latest_kpi_value",
     "latest_macro_value",
+    "latest_observation_row",
     "metric_series",
+    "ols_trendline",
     "pair_analysis",
     "relationship_indicator_options",
     "relationship_label",
@@ -183,6 +190,32 @@ class PairResult:
     sources_y: tuple[str, ...]
     latest_vintage_x: date | None
     latest_vintage_y: date | None
+
+
+@dataclass(frozen=True)
+class TrendlineResult:
+    """Ordinary least squares trendline fitted to observed (x, y) pairs."""
+
+    slope: float | None
+    intercept: float | None
+    r_squared: float | None
+    n: int
+
+    @property
+    def available(self) -> bool:
+        return self.slope is not None and self.intercept is not None
+
+    def predict(self, x: float) -> float | None:
+        if not self.available:
+            return None
+        return float(self.slope) * float(x) + float(self.intercept)  # type: ignore[arg-type]
+
+
+def latest_observation_row(
+    frame: pl.DataFrame, value_column: str = "value"
+) -> Mapping[str, Any] | None:
+    """Return the latest non-null represented row of a frame (or ``None``)."""
+    return _latest_row(frame, value_column)
 
 
 def add_period_labels(frame: pl.DataFrame) -> pl.DataFrame:
@@ -649,6 +682,230 @@ def fx_regimes_overlapping(
     if end_date is not None:
         filtered = filtered.filter(pl.col("start_date") <= pl.lit(end_date))
     return filtered.sort("start_date")
+
+
+def filter_year_window(
+    frame: pl.DataFrame,
+    start_year: int,
+    end_year: int,
+    *,
+    date_column: str = "period_end",
+) -> pl.DataFrame:
+    """Filter rows to an inclusive period-end year window (never fills gaps)."""
+    if frame.is_empty() or date_column not in frame.columns:
+        return frame
+    if end_year < start_year:
+        start_year, end_year = end_year, start_year
+    dates = pl.col(date_column).cast(pl.Date, strict=False)
+    return frame.filter(
+        dates.is_not_null()
+        & (dates.dt.year() >= int(start_year))
+        & (dates.dt.year() <= int(end_year))
+    )
+
+
+def index_to_base(
+    frame: pl.DataFrame,
+    value_column: str = "value",
+    *,
+    base_period: str | int,
+) -> pl.DataFrame:
+    """Add an ``indexed_value`` column rebased to 100 at one observed period.
+
+    The base period must resolve to exactly one positive observed value;
+    otherwise every ``indexed_value`` is null (nothing is guessed or filled).
+    Existing nulls remain null.
+    """
+    if frame.is_empty():
+        return frame
+    if value_column not in frame.columns:
+        return frame.with_columns(pl.lit(None, dtype=pl.Float64).alias("indexed_value"))
+    work = frame if "period_label" in frame.columns else add_period_labels(frame)
+    if isinstance(base_period, int):
+        if "period_end" in work.columns:
+            dates = pl.col("period_end").cast(pl.Date, strict=False)
+            mask = dates.is_not_null() & (dates.dt.year() == base_period)
+        else:
+            mask = pl.lit(False)
+    else:
+        mask = pl.col("period_label") == str(base_period)
+    base_rows = work.filter(mask & pl.col(value_column).is_not_null())
+    base_value: float | None = None
+    if base_rows.height == 1:
+        candidate = base_rows[value_column][0]
+        if candidate is not None:
+            number = _safe_float(candidate)
+            if number is not None and number > 0:
+                base_value = number
+    if base_value is None:
+        return work.with_columns(pl.lit(None, dtype=pl.Float64).alias("indexed_value"))
+    return work.with_columns(
+        pl.when(pl.col(value_column).is_not_null())
+        .then((pl.col(value_column).cast(pl.Float64) / base_value) * 100.0)
+        .otherwise(None)
+        .alias("indexed_value")
+    )
+
+
+def ols_trendline(
+    xs: Sequence[float | None],
+    ys: Sequence[float | None],
+) -> TrendlineResult:
+    """Fit an OLS line to finite pairwise-complete observations."""
+    pairs: list[tuple[float, float]] = []
+    for x, y in zip(xs, ys, strict=False):
+        if x is None or y is None:
+            continue
+        fx = _safe_float(x)
+        fy = _safe_float(y)
+        if fx is None or fy is None:
+            continue
+        pairs.append((fx, fy))
+    n = len(pairs)
+    if n < 2:
+        return TrendlineResult(None, None, None, n)
+    mean_x = sum(x for x, _ in pairs) / n
+    mean_y = sum(y for _, y in pairs) / n
+    sxx = sum((x - mean_x) ** 2 for x, _ in pairs)
+    sxy = sum((x - mean_x) * (y - mean_y) for x, y in pairs)
+    syy = sum((y - mean_y) ** 2 for _, y in pairs)
+    if sxx == 0.0:
+        return TrendlineResult(None, None, None, n)
+    slope = sxy / sxx
+    intercept = mean_y - slope * mean_x
+    r_squared = _safe_float((sxy * sxy) / (sxx * syy)) if syy > 0.0 else None
+    return TrendlineResult(
+        _safe_float(slope),
+        _safe_float(intercept),
+        r_squared,
+        n,
+    )
+
+
+def align_series_by_period(
+    series: Mapping[str, pl.DataFrame],
+    *,
+    value_column: str = "value",
+) -> pl.DataFrame:
+    """Align several single-indicator frames on the full period identity.
+
+    The result has one column per series name plus the period identity and
+    ``period_label``.  Missing series/period combinations stay null; nothing
+    is filled or interpolated.
+    """
+    names = list(series.keys())
+    schema: dict[str, Any] = {
+        "period_start": pl.Date,
+        "period_end": pl.Date,
+        "freq": pl.String,
+        "calendar_basis": pl.String,
+        "fiscal_year": pl.Int64,
+        "is_forecast": pl.Boolean,
+        "period_label": pl.String,
+        **{name: pl.Float64 for name in names},
+    }
+    if not names:
+        return pl.DataFrame(schema=schema)
+    records: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for name, frame in series.items():
+        if frame.is_empty() or "period_end" not in frame.columns:
+            continue
+        for row in frame.iter_rows(named=True):
+            key = tuple(row.get(column) for column in _PERIOD_KEYS)
+            record = records.get(key)
+            if record is None:
+                record = {column: row.get(column) for column in _PERIOD_KEYS}
+                for other in names:
+                    record[other] = None
+                records[key] = record
+            value = row.get(value_column)
+            record[name] = _safe_float(value) if value is not None else None
+    if not records:
+        return pl.DataFrame(schema=schema)
+    ordered = sorted(
+        records.values(),
+        key=lambda item: (
+            item.get("period_end") or date.min,
+            bool(item.get("is_forecast")),
+        ),
+    )
+    data: dict[str, list[Any]] = {
+        column: [record.get(column) for record in ordered]
+        for column in schema
+        if column != "period_label"
+    }
+    frame = pl.DataFrame(data, schema={k: v for k, v in schema.items() if k != "period_label"}, strict=False)
+    return add_period_labels(frame)
+
+
+def correlation_matrix(
+    frame: pl.DataFrame,
+    codes: Sequence[str],
+) -> pl.DataFrame:
+    """Pairwise-complete Pearson correlation matrix for ``codes``.
+
+    ``frame`` must already be filtered to one frequency, basis, date window,
+    forecast mode and source; rows are joined on the full period identity.
+    Missing pairs return null (never zero).
+    """
+    code_list = list(dict.fromkeys(str(code) for code in codes))
+    schema: dict[str, Any] = {
+        "indicator_code": pl.String,
+        **{code: pl.Float64 for code in code_list},
+    }
+    if not code_list:
+        return pl.DataFrame(schema=schema)
+    if frame.is_empty() or "indicator_code" not in frame.columns or "value" not in frame.columns:
+        return pl.DataFrame(
+            [{"indicator_code": code, **{other: None for other in code_list}} for code in code_list],
+            schema=schema,
+            strict=False,
+        )
+    series: dict[str, pl.DataFrame] = {}
+    for code in code_list:
+        subset = frame.filter(
+            (pl.col("indicator_code") == code) & pl.col("value").is_not_null()
+        )
+        series[code] = subset
+    rows: list[dict[str, Any]] = []
+    for row_code in code_list:
+        row: dict[str, Any] = {"indicator_code": row_code}
+        for col_code in code_list:
+            if row_code == col_code:
+                row[col_code] = 1.0 if series[row_code].height > 0 else None
+                continue
+            left_frame = series[row_code]
+            right_frame = series[col_code]
+            if left_frame.is_empty() or right_frame.is_empty():
+                row[col_code] = None
+                continue
+            key_columns = [
+                column
+                for column in _PERIOD_KEYS
+                if column in left_frame.columns and column in right_frame.columns
+            ]
+            if not key_columns:
+                key_columns = [
+                    column
+                    for column in ("period_start", "period_end")
+                    if column in left_frame.columns and column in right_frame.columns
+                ]
+            if not key_columns:
+                row[col_code] = None
+                continue
+            left = left_frame.select(
+                [*key_columns, pl.col("value").cast(pl.Float64).alias("__x")]
+            )
+            right = right_frame.select(
+                [*key_columns, pl.col("value").cast(pl.Float64).alias("__y")]
+            )
+            joined = left.join(right, on=key_columns, how="inner", nulls_equal=True)
+            row[col_code] = _pearson(
+                [float(value) for value in joined["__x"].to_list()],
+                [float(value) for value in joined["__y"].to_list()],
+            )
+        rows.append(row)
+    return pl.DataFrame(rows, schema=schema, strict=False)
 
 
 def fx_regime_for_date(fx_regimes: pl.DataFrame, day: date) -> Mapping[str, Any] | None:

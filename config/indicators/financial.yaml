@@ -1,12 +1,9 @@
-# ---------------------------------------------------------------------------
 # Financial indicators.
 #
-# NOMINAL_INTEREST_RATE is the configurable nominal leg of the primary real
-# rate definition (config/app.yaml `derived.real_interest_rate`):
+# NOMINAL_INTEREST_RATE is the nominal leg of the primary real rate:
 #     REAL_INTEREST_RATE = NOMINAL_INTEREST_RATE - CPI_INFLATION
-# Both legs carry role_for_real_rate: true so catalog validation can verify
-# the wiring.
-# ---------------------------------------------------------------------------
+# The World Bank real lending rate is kept under a separate code and
+# labelled explicitly so the two definitions are never conflated.
 version: 1
 
 indicators:
@@ -16,9 +13,7 @@ indicators:
     frequency: annual
     unit: percent
     semantic_type: rate
-    description: >
-      Annual nominal policy/policy-proxy interest rate (percent per year).
-      Used as the nominal leg of the real interest rate.
+    description: Annual nominal policy/policy-proxy interest rate (percent per year). Used as the nominal leg of the real interest rate.
     role_for_real_rate: true
     source_priority:
       - cbe
@@ -48,11 +43,7 @@ indicators:
     frequency: annual
     unit: percent
     semantic_type: derived
-    description: >
-      Primary real interest rate definition: nominal interest rate minus
-      inflation, in percentage points. Distinct from the exact ex-post
-      Fisher-style rate, which is labelled separately in the dashboard.
-    formula: NOMINAL_INTEREST_RATE - CPI_INFLATION
+    description: "Primary real interest rate definition: nominal interest rate minus inflation, in percentage points. Distinct from the exact ex-post Fisher-style rate, which is labelled separately in the dashboard."
     source_priority: []
     validation:
       min_value: -50
@@ -60,6 +51,108 @@ indicators:
     presentation:
       decimals: 2
       higher_is_worse: true
+    formula: NOMINAL_INTEREST_RATE - CPI_INFLATION
+    mappings: []
+
+  - indicator_code: LENDING_INTEREST_RATE
+    label: Lending Interest Rate
+    domain: financial
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Bank lending rate on loans to private sector borrowers, annual percentage.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 2
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FR.INR.LEND
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: DEPOSIT_INTEREST_RATE
+    label: Deposit Interest Rate
+    domain: financial
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Bank deposit interest rate paid to depositors, annual percentage.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FR.INR.DPST
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: INTEREST_RATE_SPREAD
+    label: Interest Rate Spread (Lending minus Deposit)
+    domain: financial
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: Lending interest rate minus deposit interest rate, in percentage points.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 100
+    presentation:
+      decimals: 2
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FR.INR.LNDP
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: REAL_LENDING_INTEREST_RATE
+    label: Real Lending Interest Rate (GDP Deflator Adjusted)
+    domain: financial
+    frequency: annual
+    unit: percent
+    semantic_type: rate
+    description: "World Bank real interest rate: lending interest rate adjusted for inflation as measured by the GDP deflator. Distinct from the platform primary REAL_INTEREST_RATE (nominal interest rate minus CPI inflation)."
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: -50
+      max_value: 100
+    presentation:
+      decimals: 2
+      higher_is_worse: true
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FR.INR.RINR
+        source_unit: percent
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
 
   - indicator_code: MONEY_BROAD_GDP
     label: Broad Money (% of GDP)
@@ -84,4 +177,103 @@ indicators:
         calendar_basis: CALENDAR_YEAR
         transform: identity
         forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: BROAD_MONEY_EGP
+    label: Broad Money (Current EGP)
+    domain: financial
+    frequency: annual
+    unit: EGP
+    semantic_type: stock
+    description: Broad money stock in current Egyptian pounds.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+    presentation:
+      decimals: 0
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FM.LBL.BMNY.CN
+        source_unit: EGP
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: DOMESTIC_CREDIT_PRIVATE_GDP
+    label: Domestic Credit to Private Sector (% of GDP)
+    domain: financial
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Domestic credit to the private sector as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 300
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FS.AST.PRVT.GD.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: BANK_CREDIT_PRIVATE_GDP
+    label: Domestic Credit to Private Sector by Banks (% of GDP)
+    domain: financial
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Domestic credit to the private sector provided by banks as a percentage of GDP.
+    source_priority:
+      - world_bank_wdi
+    validation:
+      min_value: 0
+      max_value: 300
+    presentation:
+      decimals: 1
+      higher_is_worse: null
+    mappings:
+      - source_id: world_bank_wdi
+        source_series_code: FD.AST.PRVT.GD.ZS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: none
+        annual_convention: source_defined
+
+  - indicator_code: PRIVATE_DEBT_GDP
+    label: Private Debt, Loans and Debt Securities (% of GDP)
+    domain: financial
+    frequency: annual
+    unit: percent_gdp
+    semantic_type: ratio
+    description: Private sector debt (loans and debt securities) as a percentage of GDP.
+    source_priority:
+      - imf_weo
+    validation:
+      min_value: 0
+      max_value: 300
+    presentation:
+      decimals: 1
+      higher_is_worse: true
+    mappings:
+      - source_id: imf_weo
+        source_series_code: PVD_LS
+        source_unit: percent_gdp
+        source_frequency: annual
+        calendar_basis: CALENDAR_YEAR
+        transform: identity
+        forecast_policy: weo_projection
         annual_convention: source_defined

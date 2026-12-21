@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -25,6 +25,7 @@ from egypt_macro.dashboard.analytics import (
     latest_kpi_value,
     latest_macro_value,
 )
+from egypt_macro.dashboard.charts import ChartSeries
 from egypt_macro.dashboard.data import DashboardData, DashboardDataError, load_dashboard_data
 from egypt_macro.dashboard.filters import (
     DEFAULT_DATE_START,
@@ -58,13 +59,19 @@ __all__ = [
     "FILTER_WIDGET_KEYS",
     "KPI_METRIC_CODES",
     "FilterContext",
+    "available_years",
     "build_filter_context",
     "configure_page",
     "coverage_table",
+    "ensure_selectbox_option",
+    "indicator_chart_series",
     "kpi_series_for",
+    "latest_indicator_frame",
     "latest_kpi_for",
     "latest_macro_for",
     "macro_series_for",
+    "narrow_context_years",
+    "page_indicator_options",
     "provenance_table",
     "render_chart",
     "render_coverage_badges",
@@ -72,6 +79,8 @@ __all__ = [
     "render_metric_card",
     "render_metric_row",
     "render_page_header",
+    "render_page_indicator_slicer",
+    "render_page_year_slicer",
     "render_quality_and_provenance",
     "render_sidebar_filters",
     "require_data",
@@ -407,6 +416,358 @@ def macro_series_for(ctx: FilterContext, indicator_code: str) -> pl.DataFrame:
     if "is_forecast" in subset.columns:
         sort_columns.append("is_forecast")
     return subset.sort(sort_columns)
+
+
+def _frame_years(frame: pl.DataFrame, column: str) -> list[int]:
+    if frame.is_empty() or column not in frame.columns:
+        return []
+    dates = frame[column].cast(pl.Date, strict=False).drop_nulls()
+    if dates.is_empty():
+        return []
+    return [int(value) for value in dates.dt.year().unique().to_list()]
+
+
+def _frame_fiscal_years(frame: pl.DataFrame) -> list[int]:
+    if frame.is_empty() or "fiscal_year" not in frame.columns:
+        return []
+    values = frame["fiscal_year"].cast(pl.Int64, strict=False).drop_nulls()
+    if values.is_empty():
+        return []
+    return [int(value) for value in values.unique().to_list()]
+
+
+def available_years(ctx: FilterContext) -> tuple[int, int] | None:
+    """Return the inclusive ``(min_year, max_year)`` observed in the context.
+
+    Fiscal-basis contexts use the canonical ``fiscal_year`` label so a slider
+    year ``2021`` means FY2021 (not calendar 2021 overlapping both FY2021 and
+    FY2022).  Calendar-basis contexts use calendar period years.
+    """
+    if ctx.macro.is_empty() and ctx.kpi.is_empty():
+        return None
+    if ctx.basis == "FISCAL_YEAR":
+        years = [
+            year
+            for year in (
+                *_frame_fiscal_years(ctx.macro),
+                *_frame_fiscal_years(ctx.kpi),
+            )
+        ]
+        if not years:
+            years = [
+                year
+                for year in (
+                    *_frame_years(ctx.macro, "period_end"),
+                    *_frame_years(ctx.kpi, "period_end"),
+                )
+            ]
+    else:
+        years = [
+            year
+            for year in (
+                *_frame_years(ctx.macro, "period_end"),
+                *_frame_years(ctx.macro, "period_start"),
+                *_frame_years(ctx.kpi, "period_end"),
+                *_frame_years(ctx.kpi, "period_start"),
+            )
+        ]
+    if not years:
+        return None
+    return (min(years), max(years))
+
+
+def _filter_fiscal_year_window(
+    frame: pl.DataFrame,
+    start_year: int,
+    end_year: int,
+) -> pl.DataFrame:
+    if frame.is_empty() or "fiscal_year" not in frame.columns:
+        return frame
+    years = frame["fiscal_year"].cast(pl.Int64, strict=False)
+    return frame.filter(
+        years.is_not_null() & (years >= int(start_year)) & (years <= int(end_year))
+    )
+
+
+def narrow_context_years(
+    ctx: FilterContext,
+    start_year: int,
+    end_year: int,
+) -> FilterContext:
+    """Narrow a filtered context to an inclusive year window.
+
+    The resolved calendar basis, indicator scope and all other active filters
+    are preserved; only the date window is intersected with the current
+    selection (the page-level slicer can narrow but never widen the global
+    sidebar range).  For fiscal-basis contexts the requested years are matched
+    against ``fiscal_year`` so FY2021 is selected by year 2021 without also
+    pulling in FY2022 (whose period overlaps calendar 2021).  Calendar and
+    fiscal rows are never mixed.
+    """
+    if end_year < start_year:
+        start_year, end_year = end_year, start_year
+    window_start = date(int(start_year), 1, 1)
+    window_end = date(int(end_year), 12, 31)
+    new_start = max(ctx.selection.date_start, window_start)
+    new_end = min(ctx.selection.date_end, window_end)
+    if new_end < new_start:
+        # The requested year window does not overlap the global date range.
+        new_start = ctx.selection.date_start
+        new_end = ctx.selection.date_start
+    new_selection = replace(
+        ctx.selection,
+        date_start=new_start,
+        date_end=new_end,
+    )
+    macro = (
+        filter_macro_series(
+            ctx.macro,
+            new_selection,
+            basis=ctx.basis,
+            indicator_codes=ctx.indicator_codes,
+        )
+        if ctx.indicator_codes
+        else ctx.macro.head(0)
+    )
+    kpi = filter_kpi(ctx.kpi, new_selection, basis=ctx.basis)
+    if ctx.basis == "FISCAL_YEAR":
+        macro = _filter_fiscal_year_window(macro, start_year, end_year)
+        kpi = _filter_fiscal_year_window(kpi, start_year, end_year)
+    return FilterContext(
+        selection=new_selection,
+        basis=ctx.basis,
+        indicator_codes=ctx.indicator_codes,
+        kpi=kpi,
+        macro=macro,
+        coverage=filter_coverage(
+            ctx.coverage,
+            new_selection,
+            basis=ctx.basis,
+            indicator_codes=ctx.indicator_codes,
+        ),
+        catalog=ctx.catalog,
+    )
+
+
+def ensure_selectbox_option(key: str, options: Sequence[Any]) -> None:
+    """Keep a keyed selectbox valid when page slicers shrink its options."""
+    values = list(options)
+    if not values:
+        return
+    if st.session_state.get(key) not in values:
+        st.session_state[key] = values[0]
+
+
+def render_page_year_slicer(
+    ctx: FilterContext,
+    *,
+    key: str,
+    label: str = "Year range (page slicer)",
+    help: str | None = None,
+) -> FilterContext:
+    """Render a page-level year-range slider and return the narrowed context."""
+    bounds = available_years(ctx)
+    if bounds is None:
+        return ctx
+    low, high = bounds
+    if low >= high:
+        st.caption(f"{label}: {low} (only one year is available in the current filters)")
+        return ctx
+    widget_key = f"page_year_range_{key}"
+    state = st.session_state
+    current = state.get(widget_key)
+    if (
+        not isinstance(current, (list, tuple))
+        or len(current) != 2
+    ):
+        state[widget_key] = (low, high)
+    else:
+        try:
+            selected_low = max(low, min(high, int(current[0])))
+            selected_high = max(low, min(high, int(current[1])))
+        except (TypeError, ValueError):
+            state[widget_key] = (low, high)
+        else:
+            if selected_high < selected_low:
+                selected_low, selected_high = selected_high, selected_low
+            if (selected_low, selected_high) != (int(current[0]), int(current[1])):
+                state[widget_key] = (selected_low, selected_high)
+    selected = st.slider(
+        label,
+        min_value=low,
+        max_value=high,
+        step=1,
+        key=widget_key,
+        help=help
+        or "Page-level year filter. It narrows the global date range and never "
+        "widens it or mixes calendar and fiscal periods.",
+    )
+    year_start, year_end = int(selected[0]), int(selected[1])
+    return narrow_context_years(ctx, year_start, year_end)
+
+
+def page_indicator_options(ctx: FilterContext, codes: Sequence[str]) -> list[str]:
+    """Catalog indicator codes from ``codes`` allowed by the current filters."""
+    ordered: list[str] = []
+    for code in codes:
+        if code in ordered:
+            continue
+        if code not in ctx.catalog.indicators:
+            continue
+        if ctx.in_scope(code):
+            ordered.append(code)
+    return ordered
+
+
+def render_page_indicator_slicer(
+    ctx: FilterContext,
+    data: DashboardData,
+    codes: Sequence[str],
+    *,
+    key: str,
+    label: str = "Indicators shown on this page",
+    default_codes: Sequence[str] | None = None,
+    help: str | None = None,
+) -> tuple[str, ...]:
+    """Page-level indicator multiselect with session-state pruning.
+
+    The widget state is initialized through ``st.session_state`` (no
+    conflicting ``default=`` argument) and invalid/stale codes are removed
+    whenever the sidebar domain/indicator filter changes.  Widget keys are
+    namespaced with ``page_indicators_`` so they never collide with the
+    global sidebar filters or page-specific tests.
+    """
+    options = page_indicator_options(ctx, codes)
+    if not options:
+        return ()
+    defaults = [
+        code
+        for code in dict.fromkeys(default_codes if default_codes is not None else options)
+        if code in options
+    ]
+    if not defaults:
+        defaults = list(options)
+    widget_key = f"page_indicators_{key}"
+    state = st.session_state
+    if widget_key not in state:
+        state[widget_key] = defaults
+    else:
+        current = state[widget_key]
+        if not isinstance(current, (list, tuple)):
+            state[widget_key] = defaults
+        else:
+            kept = [code for code in current if code in options]
+            if kept != list(current):
+                if not kept and list(current):
+                    kept = defaults
+                state[widget_key] = kept
+    selected = st.multiselect(
+        label,
+        options=options,
+        format_func=lambda code: f"{data.indicator_label(code)} ({code})",
+        key=widget_key,
+        help=help
+        or "Page-level slicer: choose which indicators appear in this page's "
+        "charts and tables. Values, basis and provenance are unchanged.",
+    )
+    return tuple(str(code) for code in selected)
+
+
+def indicator_chart_series(
+    ctx: FilterContext,
+    data: DashboardData,
+    indicator_code: str,
+    *,
+    color: str | None = None,
+    name: str | None = None,
+    value_column: str = "value",
+    unit: str | None = None,
+    secondary: bool = False,
+) -> ChartSeries | None:
+    """Build a :class:`ChartSeries` from a macro indicator, or ``None``."""
+    frame = macro_series_for(ctx, indicator_code)
+    if frame.is_empty() or value_column not in frame.columns:
+        return None
+    frame = frame.filter(pl.col(value_column).is_not_null())
+    if frame.is_empty():
+        return None
+    return ChartSeries(
+        frame=frame,
+        name=name or data.indicator_label(indicator_code),
+        value_column=value_column,
+        unit=unit or data.indicator_unit(indicator_code),
+        source_column="source_id" if "source_id" in frame.columns else "",
+        secondary=secondary,
+        color=color,
+    )
+
+
+def latest_indicator_frame(
+    ctx: FilterContext,
+    data: DashboardData,
+    codes: Sequence[str],
+    *,
+    value_column: str = "value",
+    unit: str | None = None,
+) -> pl.DataFrame:
+    """One latest observed row per macro indicator (missing indicators omitted)."""
+    rows: list[dict[str, Any]] = []
+    for code in dict.fromkeys(codes):
+        if not ctx.in_scope(code):
+            continue
+        frame = macro_series_for(ctx, code)
+        if frame.is_empty() or value_column not in frame.columns:
+            continue
+        observed = frame.filter(pl.col(value_column).is_not_null())
+        if observed.is_empty():
+            continue
+        sort_columns = ["period_end"]
+        if "is_forecast" in observed.columns:
+            sort_columns.append("is_forecast")
+        latest = observed.sort(sort_columns).tail(1).row(0, named=True)
+        value = latest.get(value_column)
+        if value is None:
+            continue
+        rows.append(
+            {
+                "indicator_code": code,
+                "label": data.indicator_label(code),
+                "value": float(value),
+                "unit": unit or data.indicator_unit(code),
+                "period_label": latest.get("period_label")
+                or period_label(latest),
+                "is_forecast": bool(latest.get("is_forecast")),
+                "source_id": latest.get("source_id"),
+                "vintage_date": latest.get("vintage_date"),
+            }
+        )
+    if not rows:
+        return pl.DataFrame(
+            schema={
+                "indicator_code": pl.String,
+                "label": pl.String,
+                "value": pl.Float64,
+                "unit": pl.String,
+                "period_label": pl.String,
+                "is_forecast": pl.Boolean,
+                "source_id": pl.String,
+                "vintage_date": pl.Date,
+            }
+        )
+    return pl.DataFrame(
+        rows,
+        schema={
+            "indicator_code": pl.String,
+            "label": pl.String,
+            "value": pl.Float64,
+            "unit": pl.String,
+            "period_label": pl.String,
+            "is_forecast": pl.Boolean,
+            "source_id": pl.String,
+            "vintage_date": pl.Date,
+        },
+        strict=False,
+    )
 
 
 def kpi_series_for(ctx: FilterContext, column: str, indicator_code: str) -> pl.DataFrame:

@@ -141,30 +141,46 @@ class ImfAdapter(SourceAdapter):
         self, payload: Mapping[str, Any], snapshot: RawSnapshot
     ) -> list[Mapping[str, Any]]:
         values = payload.get("values")
-        if not isinstance(values, Mapping):
+        if values is None:
+            # DataMapper returns the indicator metadata (countries/groups/
+            # regions/api) without a ``values`` key when a series has no data.
+            if "countries" in payload or "groups" in payload or "regions" in payload:
+                return []
             message = payload.get("error") or payload.get("message") or "missing 'values'"
             raise SourceParseError(
                 f"Unexpected IMF WEO payload in {snapshot.snapshot_id}: {message}"
             )
+        if not isinstance(values, Mapping):
+            raise SourceParseError(
+                f"Unexpected IMF WEO payload in {snapshot.snapshot_id}: 'values' is not an object"
+            )
+        # DataMapper returns every country for a ``/series/EGY`` request.  Keep
+        # only the configured country and (when known from the snapshot) the
+        # requested series so Bronze/Silver are not flooded with other countries.
+        country = (self.source.country_code or "EGY").strip()
+        expected_series = snapshot.series_code
         rows: list[Mapping[str, Any]] = []
         for series_code, by_country in values.items():
+            if not isinstance(series_code, str) or not series_code.strip():
+                continue
+            if expected_series and series_code != expected_series:
+                continue
             if not isinstance(by_country, Mapping):
-                raise SourceParseError(
-                    f"IMF WEO values for {series_code!r} are not an object in "
-                    f"{snapshot.snapshot_id}"
-                )
-            for _country, by_year in by_country.items():
-                if not isinstance(by_year, Mapping):
+                continue
+            by_year = by_country.get(country)
+            if not isinstance(by_year, Mapping):
+                continue
+            for year_label, value in by_year.items():
+                if not str(year_label).strip() or value is None:
                     continue
-                for year_label, value in by_year.items():
-                    rows.append(
-                        {
-                            "series_code": str(series_code),
-                            "period_label": str(year_label),
-                            "raw_value": value,
-                            "obs_status": None,
-                        }
-                    )
+                rows.append(
+                    {
+                        "series_code": series_code,
+                        "period_label": str(year_label),
+                        "raw_value": value,
+                        "obs_status": None,
+                    }
+                )
         return rows
 
     @staticmethod

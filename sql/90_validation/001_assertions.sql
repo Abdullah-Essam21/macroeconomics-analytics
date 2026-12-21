@@ -545,7 +545,18 @@ WITH checks AS (
                    'EGP',
                    'index',
                    'ratio',
-                   'count'
+                   'count',
+                   'intl_dollar',
+                   'intl_dollar_per_person',
+                   'EGP_per_intl_dollar',
+                   'years',
+                   'per_1000',
+                   'per_100000',
+                   'births_per_woman',
+                   'kWh_per_person',
+                   'kg_oil_equivalent_per_person',
+                   'per_100_people',
+                   'months'
                )
         ),
         'unit must be one of the canonical units'

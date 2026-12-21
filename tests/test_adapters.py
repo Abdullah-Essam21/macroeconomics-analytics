@@ -780,6 +780,86 @@ def test_imf_ifs_parse_sdmx_shapes(tmp_path: Path) -> None:
         adapter.parse(adapter.snapshot(resource, b'{"wrong": {}}', context))
 
 
+def test_imf_weo_datamapper_shape_filters_country_and_series(tmp_path: Path) -> None:
+    from egypt_macro.adapters.base import Resource
+
+    sources = SourceCatalog.load()
+    indicators = IndicatorCatalog.load()
+    source = sources.get("imf_weo")
+    indicator = indicators.get("GDP_CURRENT_USD")
+    mapping = indicator.mapping_for("imf_weo")
+    assert mapping is not None
+
+    # Live DataMapper responses return every country, a trailing empty key
+    # mapped to null, and may include sibling series in the same payload.
+    payload = {
+        "values": {
+            "NGDPD": {
+                "EGY": {"2023": 395.9, "2024": None, "2028": 500.0},
+                "USA": {"2023": 27000.0},
+                "": None,
+            },
+            "": None,
+            "PPPGDP": {"EGY": {"2023": 1500.0}},
+        },
+        "api": {"version": "1.0"},
+    }
+    adapter = ImfAdapter(
+        source,
+        http=_http(lambda request: _json_response(payload)),
+        paths=Paths(tmp_path),
+        snapshot_store=_store(tmp_path),
+    )
+    context = _context(vintage=date(2025, 4, 1))
+    resource = adapter.discover([(indicator, mapping)], context)[0]
+    raw = adapter.fetch(resource)
+    snapshot = adapter.snapshot(resource, raw, context)
+    rows = adapter.parse(snapshot)
+    assert rows == [
+        {
+            "series_code": "NGDPD",
+            "period_label": "2023",
+            "raw_value": 395.9,
+            "obs_status": None,
+        },
+        {
+            "series_code": "NGDPD",
+            "period_label": "2028",
+            "raw_value": 500.0,
+            "obs_status": None,
+        },
+    ]
+    observations = adapter.normalize(
+        rows, indicator=indicator, mapping=mapping, snapshot=snapshot
+    )
+    assert [obs.value for obs in observations] == pytest.approx([395.9e9, 500.0e9])
+
+    # An unmapped snapshot has no requested series: keep all real series but
+    # still restrict to the configured country and drop empty/null entries.
+    unmapped = Resource(source_id="imf_weo", resource_id="weo:multi", url="https://x")
+    unmapped_snapshot = adapter.snapshot(
+        unmapped, json.dumps(payload).encode("utf-8"), context
+    )
+    unmapped_rows = adapter.parse(unmapped_snapshot)
+    assert {(row["series_code"], row["period_label"], row["raw_value"]) for row in unmapped_rows} == {
+        ("NGDPD", "2023", 395.9),
+        ("NGDPD", "2028", 500.0),
+        ("PPPGDP", "2023", 1500.0),
+    }
+
+    # Indicator metadata payloads (no ``values``) mean the series is empty.
+    metadata_only = adapter.snapshot(
+        unmapped,
+        b'{"countries": {"EGY": "Egypt"}, "groups": {}, "regions": {}, "api": {}}',
+        context,
+    )
+    assert adapter.parse(metadata_only) == []
+
+    # Malformed ``values`` still fails loudly.
+    with pytest.raises(SourceParseError, match="'values' is not an object"):
+        adapter.parse(adapter.snapshot(unmapped, b'{"values": []}', context))
+
+
 def test_imf_weo_parse_errors(tmp_path: Path) -> None:
     source = SourceCatalog.load().get("imf_weo")
     adapter = ImfAdapter(
