@@ -20,7 +20,7 @@ SQL runner. No dbt, no distributed infrastructure, no fragile PDF/HTML scraping 
 | 2 | Source catalog, precedence, fiscal-year alignment, indicator YAML, adapters | ✅ Complete |
 | 3 | Medallion schemas, DuckDB DDL, atomic publish, KPI engine | ✅ Complete |
 | 4 | Data quality, revisions, coverage badges, edge cases | ✅ Complete |
-| 5 | Streamlit UX, pure-SQL runner CLI, roadmap & acceptance checklist | ⏳ Planned |
+| 5 | Streamlit UX, pure-SQL runner CLI, roadmap & acceptance checklist | ✅ Complete |
 
 ## Architecture
 
@@ -105,6 +105,7 @@ These rules are enforced in code and tests, not just convention:
 │   ├── adapters/           # base contract, snapshot store, WDI/WEO/IFS/FRED/file-drop
 │   ├── pipeline/           # ingest / transform / validate / publish (Phase 3)
 │   ├── dq/                 # checks and revisions (Phase 4)
+│   ├── dashboard/          # read-only data access, filters, analytics, charts, UI helpers
 │   └── cli.py              # python -m egypt_macro.cli (Phase 5)
 ├── sql/                    # numbered stages: 00_bootstrap, 10_bronze, 20_silver,
 │                           #                 30_gold, 90_validation
@@ -116,8 +117,8 @@ These rules are enforced in code and tests, not just convention:
 │                           # rebase_events/, source_conflicts/, fx_regimes/,
 │                           # relationships/correlations/, relationships/rolling/
 ├── warehouse/              # staging/ builds and published/ versioned DuckDBs
-├── metadata/               # ingestion_runs/, source_registry/, dq_results/
-├── dashboard/              # Streamlit app, pages, components (Phase 5)
+├── metadata/               # ingestion_runs/, source_registry/, dq_results/, pipeline_runs/
+├── dashboard/              # Streamlit entrypoint app.py, pages/, components/ (Phase 5)
 ├── tests/                  # pytest suite
 └── pyproject.toml
 ```
@@ -260,6 +261,277 @@ first SQL error.
 - **Manual drops & metadata** — file-drop specs support multi-sheet XLSX,
   bilingual headers/aliases, and optional `base_year`; normalized observations
   preserve `source_column_name` and `base_year` through Silver and Gold.
+
+## Pure-SQL runner CLI (Phase 5)
+
+The pure-DuckDB pipeline can be driven one stage at a time or end-to-end with a
+single propagated `run_id`:
+
+```bash
+python -m egypt_macro.cli ingest
+python -m egypt_macro.cli transform
+python -m egypt_macro.cli validate
+python -m egypt_macro.cli publish
+python -m egypt_macro.cli run
+```
+
+| Command | What it does |
+|---|---|
+| `ingest` | Fetch enabled Tier 1 sources, register manual files, checksum payloads, create immutable Bronze snapshots. |
+| `transform` | Execute the deterministic SQL DAG and write Silver/Gold directory-based Parquet datasets. |
+| `validate` | Run DQ, coverage, source precedence and KPI-dependency validation; write `metadata/dq_results/<run_id>.json` and `latest.json`. |
+| `publish` | Revalidate, build `macro_<run_id>.duckdb`, verify read-only opening and atomically swap `warehouse/current.json`. Validation failures block publish. |
+| `run` | Run `ingest → transform → validate → publish` under one shared run id. |
+
+Options `--root PATH`, `--run-id ID`, `--log-level`, and `--json` are accepted
+before or after the sub-command. Ingest/run add `--vintage-date`, `--start-year`,
+`--end-year` and repeatable `--source ID`; transform/validate/run add
+`--as-of-date`.
+
+```bash
+python -m egypt_macro.cli run \
+  --run-id demo-001 \
+  --vintage-date 2026-06-01 \
+  --as-of-date 2026-12-21
+```
+
+Every invocation writes a run record to `metadata/pipeline_runs/<run_id>.json`
+with `run_id`, `command`, `status`, `config_version` (SHA-256 over `config/`),
+`git_commit`, `started_at`, `finished_at`, `options`, per-stage
+`{status, started_at, finished_at, duration_ms, summary}` entries, `error`, and
+`metadata_path`. Individual commands sharing a run id merge into the same record
+while preserving the earliest `started_at`. Human output prints one line per
+stage (`[PASSED] ingest ...`); `--json` prints the final run record as pure JSON.
+Exit codes are `0` for success, `1` for a stage/validation/publish failure, and
+`2` for configuration or usage errors. Stage logs go to stderr.
+
+## Streamlit dashboard (Phase 5)
+
+```bash
+streamlit run dashboard/app.py
+```
+
+The dashboard is strictly read-only:
+
+1. It reads `warehouse/current.json`, validates its six required keys and
+   resolves the plain `database` filename inside `warehouse/published/`.
+2. It opens that versioned DuckDB with `read_only=True`, loads all nine Gold
+   tables into memory, and closes the connection immediately.
+3. It never writes to or replaces the active database or manifest. A missing or
+   invalid manifest shows an actionable error plus the `run` command to build it.
+
+**Global sidebar filters** (shared by every page): date range (default
+`2000-01-01 → today`), frequency (annual default), calendar basis (source
+default), actual/forecast/both (actual default), indicator/domain, source
+resolution (preferred current default) and optional source override. When the
+basis is `Source default`, the dashboard resolves exactly one deterministic
+basis for the current frequency/indicator selection (ties prefer calendar) —
+`CALENDAR_YEAR` and `FISCAL_YEAR` rows are never plotted together. An empty
+indicator selection never falls back to all.
+
+**Pages**
+
+- **Overview** — GDP growth, inflation, unemployment and exchange-rate cards;
+  growth/inflation trend; inflation/FX/real-rate chart; coverage and freshness
+  badges; provenance and real-rate definition captions.
+- **Growth & Prices** — real GDP growth, inflation, GDP vs inflation comparison,
+  observed-only distribution and full-window rolling statistics.
+- **External Sector** — exchange rate, reserves, current account; exports vs
+  imports; FDI/remittances/openness; shaded FX regime annotations clipped to the
+  observed data, with overlapping regimes listed.
+- **Fiscal** — revenue, expenditure, balance, debt; balance and debt charts;
+  revenue/expenditure relationship using fiscal-year identity.
+- **Relationships** — X/Y selectors over available catalog and derived
+  indicators, paired scatter (coloured by period), time-aware dual-axis view,
+  paired N, Pearson correlation, rolling correlation over full windows, and a
+  missingness/source-resolution/provenance panel.
+
+**Presentation rules**
+
+- Fiscal periods render as `FY2024` (and `FY2024 Q2`); calendar years render as
+  `2024` (quarters `Q4 2024`, months `Dec 2024`).
+- Actuals are solid, forecasts dashed and explicitly labelled; gaps stay
+  unconnected and are never interpolated or forward-filled.
+- Missing values render as `—`, never zero.
+- Relationship pages join on full time identity `(period_start, period_end,
+  freq, calendar_basis, fiscal_year, is_forecast)` with pairwise-complete rows.
+- Primary real rate is labelled `real_interest_rate = nominal_interest_rate -
+  inflation`; the exact ex-post Fisher-style rate
+  `((1 + nominal/100) / (1 + inflation/100) - 1) * 100` is shown separately and
+  never merged with it.
+- Source, vintage date, base year and forecast flags are inspectable on cards
+  and in the provenance/coverage tables.
+
+## Roadmap
+
+### MVP (delivered)
+
+Tier 1 ingestion; manual CSV/XLSX; 2000–present; Bronze/Silver/Gold;
+directory-based Parquet datasets; DuckDB serving; current-vintage resolution;
+revision tracking; core KPIs; DQ; coverage badges; read-only Streamlit;
+atomic publishing; pure-SQL runner CLI.
+
+### V1.1
+
+- richer CBE adapter;
+- CAPMAS structured files;
+- IMF IFS expansion;
+- more monthly indicators;
+- event/regime annotations;
+- downloadable datasets.
+
+### V2
+
+- 1960–present archival mode;
+- UN Comtrade;
+- BIS;
+- forecast-vintage analysis;
+- historical forecast accuracy;
+- structural-break detection;
+- scenario analysis.
+
+### Explicit non-goals
+
+Not MVP: dbt; Airflow; Spark; Kafka; Kubernetes; a cloud warehouse; fragile PDF
+scraping; automated causal inference; ML forecasting as a core dependency.
+
+## Production acceptance checklist
+
+### Architecture
+
+- [x] `data/incoming/` exists.
+- [x] `data/bronze/snapshots/` exists.
+- [x] Bronze/Silver/Gold use directory-based Parquet datasets.
+- [x] `sql/` has numbered stages.
+- [x] No dbt dependency.
+- [x] SQL runner is deterministic.
+- [x] SQL path normalization uses POSIX paths.
+- [x] Duplicate prefixes are checked per stage.
+
+### Ingestion
+
+- [x] WDI works.
+- [x] IMF WEO works.
+- [x] IMF IFS/DataMapper adapter exists (supplementary).
+- [x] FRED works when configured.
+- [x] Manual CSV/XLSX works.
+- [x] Retries/rate limits work.
+- [x] SHA-256 hashes are recorded.
+- [x] API secrets are externalized.
+
+### Medallion
+
+- [x] Bronze is immutable.
+- [x] Silver contains observation identity.
+- [x] Silver contains vintage identity.
+- [x] `calendar_basis` is mandatory.
+- [x] `is_forecast` is mandatory.
+- [x] `is_current` means latest valid source-local vintage.
+- [x] Global preferred resolution is separate.
+- [x] Gold preserves `calendar_basis`.
+- [x] Gold preserves `is_forecast`.
+- [x] Parquet is independently queryable.
+
+### Time-series correctness
+
+- [x] Completeness is per `(indicator_code, freq, calendar_basis)`.
+- [x] Max gaps are per `(indicator_code, freq, calendar_basis)`.
+- [x] Reporting lag is per `(indicator_code, freq, calendar_basis)`.
+- [x] No blind interpolation.
+- [x] No blind forward-fill.
+- [x] FY periods retain exact dates.
+- [x] CY/FY series never join on year alone.
+- [x] GDP rebasing is flagged.
+- [x] FX regime metadata is available.
+
+### Indicator completeness
+
+- [x] Population exists in MVP.
+- [x] Nominal interest rate exists in MVP.
+- [x] Real interest rate has explicit dependencies.
+- [x] GDP per capita dependency is validated.
+- [x] Real-rate nominal indicator is configurable.
+
+### Resolution and revisions
+
+- [x] Source-local current vintage is deterministic.
+- [x] Global source precedence is deterministic.
+- [x] Losing source observations remain preserved.
+- [x] Forecasts remain separate.
+- [x] Revisions are diffed.
+- [x] Conflicts are surfaced.
+
+### KPI correctness
+
+- [x] GDP growth is correct.
+- [x] Inflation is correct.
+- [x] GDP per capita is correct.
+- [x] Trade balance is correct.
+- [x] Trade openness is correct.
+- [x] Fiscal balance sign convention is documented.
+- [x] Debt-to-GDP is correct.
+- [x] FDI/remittance ratios use compatible denominators.
+- [x] Primary Real Interest Rate = nominal interest rate − inflation.
+- [x] Exact Fisher-style rate is separately labeled.
+
+### DuckDB publishing
+
+- [x] Staging DB uses `build_<run_id>.duckdb`.
+- [x] Validation occurs before publish.
+- [x] Published DB is versioned.
+- [x] Only `current.json` is atomically replaced.
+- [x] Streamlit uses `read_only=True`.
+- [x] Active DB is never overwritten.
+- [x] Windows file-lock behavior is tested.
+- [x] Previous published versions remain usable.
+
+### Dashboard
+
+- [x] Overview loads.
+- [x] Frequency filter works.
+- [x] Calendar/fiscal filter works.
+- [x] Actual/forecast/both works.
+- [x] Coverage badges work.
+- [x] FY2024 renders as FY2024.
+- [x] CY2024 renders as 2024.
+- [x] Source/vintage information is inspectable.
+- [x] Relationship page reports paired N.
+- [x] Missing values are never fabricated.
+
+### Reproducibility
+
+- [x] Clean rebuild works from retained raw snapshots.
+- [x] SQL checksums are recorded.
+- [x] Config version is recorded.
+- [x] Git commit is recorded.
+- [x] Run ID propagates through all stages.
+- [x] Previous DuckDB is not required to rebuild.
+- [x] Final Gold Parquet can be rebuilt independently.
+
+## Definition of Done (clean machine)
+
+The MVP is complete when a clean machine can:
+
+1. Install the Python environment (`python -m venv .venv`, `pip install -e ".[dev]"`).
+2. Configure credentials where required (`FRED_API_KEY` in `.env`; manual files in `data/incoming/`).
+3. Run ingestion (`python -m egypt_macro.cli ingest`).
+4. Create immutable Bronze snapshots.
+5. Generate Silver Parquet datasets (`python -m egypt_macro.cli transform`).
+6. Generate Gold Parquet datasets.
+7. Validate time-series identity, source resolution, revisions and DQ (`python -m egypt_macro.cli validate`).
+8. Build a versioned DuckDB (`python -m egypt_macro.cli publish`).
+9. Publish it through an atomic manifest update.
+10. Launch Streamlit in read-only mode (`streamlit run dashboard/app.py`).
+11. Explore Egypt macroeconomic indicators from 2000–present.
+12. Distinguish calendar and fiscal periods.
+13. Distinguish actuals and forecasts.
+14. Inspect source precedence and historical vintages.
+15. Rebuild the same analytical state from retained raw inputs.
+
+The platform prioritizes **correctness, provenance, period-basis discipline, and
+reproducibility over maximum source count**. A smaller set of well-modeled,
+auditable series is preferable to a large collection of fragile scraped
+indicators.
 
 ## Data sources and licensing
 

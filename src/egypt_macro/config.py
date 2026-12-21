@@ -222,6 +222,10 @@ class Paths:
         return self.metadata / "dq_results"
 
     @property
+    def metadata_pipeline_runs(self) -> Path:
+        return self.metadata / "pipeline_runs"
+
+    @property
     def dashboard(self) -> Path:
         return self.root / "dashboard"
 
