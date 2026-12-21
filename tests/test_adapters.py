@@ -272,6 +272,7 @@ def _factory(
     policy: ForecastPolicy = ForecastPolicy.WEO_PROJECTION,
     transform: Transform | None = None,
     vintage: date = date(2025, 4, 1),
+    base_year: int | None = None,
 ) -> ObservationFactory:
     indicator = IndicatorConfig(
         indicator_code="GDP_CURRENT_USD",
@@ -289,6 +290,7 @@ def _factory(
         calendar_basis=CalendarBasis.CALENDAR_YEAR,
         transform=transform or Transform(TransformKind.SCALE, 1e9),
         forecast_policy=policy,
+        base_year=base_year,
     )
     return ObservationFactory(
         indicator=indicator,
@@ -395,6 +397,30 @@ def test_observation_factory_sign_flip() -> None:
     )
     obs = factory.create(annual(2024), 5.0)
     assert obs.value == -5.0
+
+
+def test_observation_factory_base_year_and_source_column_name() -> None:
+    factory = _factory(base_year=2015)
+    defaulted = factory.create(
+        annual(2024), 395.9, source_column_name="Value"
+    )
+    assert defaulted.base_year == 2015
+    assert defaulted.source_column_name == "Value"
+    row = defaulted.as_row()
+    assert row["base_year"] == 2015
+    assert row["source_column_name"] == "Value"
+
+    # An explicit row base_year overrides the mapping default.
+    overridden = factory.create(annual(2024), 1.0, base_year=2021)
+    assert overridden.base_year == 2021
+    assert overridden.as_row()["base_year"] == 2021
+    assert overridden.source_column_name is None
+
+    # Without mapping or row metadata both fields stay null (never guessed).
+    plain = _factory().create(annual(2024), 1.0)
+    assert plain.base_year is None
+    assert plain.source_column_name is None
+    assert plain.as_row()["base_year"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -1073,6 +1099,196 @@ def test_file_drop_errors_missing_columns_and_unsupported_format(tmp_path: Path)
         snapshot_store=_store(tmp_path),
     )
     assert empty_adapter.discover([], _context()) == []
+
+
+def test_file_drop_multisheet_xlsx_skips_blank_and_keeps_header_offset(
+    tmp_path: Path,
+) -> None:
+    from openpyxl import Workbook
+
+    sources = SourceCatalog.load()
+    indicators = IndicatorCatalog.load()
+    source = _capmas_source(
+        sources,
+        path_glob="**/*.xlsx",
+        sheets=("Data", "Blank", 2),
+        header_row=1,
+    )
+    incoming = tmp_path / "data" / "incoming" / "capmas"
+    incoming.mkdir(parents=True)
+    workbook = Workbook()
+    data_sheet = workbook.active
+    data_sheet.title = "Data"
+    data_sheet.append(["CAPMAS CPI report"])  # preamble skipped via header_row=1
+    data_sheet.append(["Date", "Value"])
+    data_sheet.append(["2024-01", 10.5])
+    data_sheet.append(["2024-02", "٢٢٫٥"])
+    workbook.create_sheet("Blank")  # selected but empty -> skipped
+    extra_sheet = workbook.create_sheet("Extra")  # index 2
+    extra_sheet.append(["Second report preamble"])
+    extra_sheet.append(["Date", "Value"])
+    extra_sheet.append(["2024-03", "٣٠"])
+    workbook.save(incoming / "cpi_report.xlsx")
+
+    adapter = FileDropAdapter(
+        source,
+        paths=Paths(tmp_path),
+        snapshot_store=_store(tmp_path),
+    )
+    resources = adapter.discover([], _context())
+    assert len(resources) == 1
+    raw = adapter.fetch(resources[0])
+    snapshot = adapter.snapshot(resources[0], raw, _context())
+    rows = adapter.parse(snapshot)
+    # Header-row offset is preserved: parse returns data rows directly.
+    assert len(rows) == 3
+    assert [row["period_label"] for row in rows] == ["2024-01", "2024-02", "2024-03"]
+    assert {row["source_column_name"] for row in rows} == {"Value"}
+
+    observations = adapter.normalize(
+        rows,
+        indicator=indicators.get("CPI_INFLATION"),
+        mapping=resources[0].mapping,
+        snapshot=snapshot,
+    )
+    assert [obs.period for obs in observations] == [
+        month(2024, 1),
+        month(2024, 2),
+        month(2024, 3),
+    ]
+    assert [obs.value for obs in observations] == [
+        pytest.approx(10.5),
+        pytest.approx(22.5),
+        pytest.approx(30.0),
+    ]
+    assert {obs.source_column_name for obs in observations} == {"Value"}
+    assert {obs.unit for obs in observations} == {"percent"}
+
+
+def test_file_drop_multisheet_xlsx_errors(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    sources = SourceCatalog.load()
+    incoming = tmp_path / "data" / "incoming" / "capmas"
+    incoming.mkdir(parents=True)
+
+    def _parse_with(**spec_kwargs: Any) -> None:
+        source = _capmas_source(sources, **spec_kwargs)
+        adapter = FileDropAdapter(
+            source, paths=Paths(tmp_path), snapshot_store=_store(tmp_path)
+        )
+        resources = adapter.discover([], _context())
+        assert len(resources) == 1
+        snapshot = adapter.snapshot(
+            resources[0], adapter.fetch(resources[0]), _context()
+        )
+        adapter.parse(snapshot)
+
+    # Inconsistent headers across selected sheets.
+    inconsistent = Workbook()
+    first = inconsistent.active
+    first.title = "Data"
+    first.append(["Date", "Value"])
+    first.append(["2024-01", 1.0])
+    second = inconsistent.create_sheet("Other")
+    second.append(["Date", "Different"])
+    second.append(["2024-02", 2.0])
+    inconsistent.save(incoming / "inconsistent.xlsx")
+    with pytest.raises(SourceParseError, match="inconsistent headers"):
+        _parse_with(
+            path_glob="**/*inconsistent*", sheets=("Data", "Other"), header_row=0
+        )
+
+    # All selected sheets blank.
+    blank = Workbook()
+    blank.active.title = "Blank"
+    blank.save(incoming / "blank.xlsx")
+    with pytest.raises(SourceParseError, match="selected sheets are empty"):
+        _parse_with(path_glob="**/*blank.xlsx", sheets=("Blank",), header_row=0)
+
+    # Missing sheet name and out-of-range index.
+    valid = Workbook()
+    ws = valid.active
+    ws.title = "Data"
+    ws.append(["Date", "Value"])
+    ws.append(["2024-01", 1.0])
+    valid.save(incoming / "valid.xlsx")
+    with pytest.raises(SourceParseError, match="not found"):
+        _parse_with(path_glob="**/*valid.xlsx", sheets=("Missing",), header_row=0)
+    with pytest.raises(SourceParseError, match="out of range"):
+        _parse_with(path_glob="**/*valid.xlsx", sheets=(7,), header_row=0)
+    with pytest.raises(SourceParseError, match="outside a sheet"):
+        _parse_with(path_glob="**/*valid.xlsx", sheets=("Data",), header_row=5)
+
+
+def test_file_drop_retains_original_column_name_and_arabic_conventions(
+    tmp_path: Path,
+) -> None:
+    sources = SourceCatalog.load()
+    indicators = IndicatorCatalog.load()
+    source = _capmas_source(sources)
+    incoming = tmp_path / "data" / "incoming" / "capmas"
+    incoming.mkdir(parents=True)
+    (incoming / "cpi_arabic.csv").write_text(
+        "التاريخ,القيمة\n٢٠٢٤-٠١,\"١٬٢٣٤٫٥\"\n", encoding="utf-8-sig"
+    )
+    adapter = FileDropAdapter(
+        source, paths=Paths(tmp_path), snapshot_store=_store(tmp_path)
+    )
+    resources = adapter.discover([], _context())
+    assert len(resources) == 1
+    snapshot = adapter.snapshot(
+        resources[0], adapter.fetch(resources[0]), _context()
+    )
+    rows = adapter.parse(snapshot)
+    assert len(rows) == 1
+    # The original source header is retained alongside alias normalization.
+    assert rows[0]["source_column_name"] == "القيمة"
+    assert rows[0]["period_label"] == "٢٠٢٤-٠١"
+    assert rows[0]["raw_value"] == "١٬٢٣٤٫٥"
+
+    observations = adapter.normalize(
+        rows,
+        indicator=indicators.get("CPI_INFLATION"),
+        mapping=resources[0].mapping,
+        snapshot=snapshot,
+    )
+    assert len(observations) == 1
+    obs = observations[0]
+    assert obs.period == month(2024, 1)
+    assert obs.value == pytest.approx(1234.5)
+    assert obs.source_column_name == "القيمة"
+    assert obs.as_row()["source_column_name"] == "القيمة"
+    assert obs.base_year is None
+
+
+def test_file_drop_normalize_forwards_row_base_year(tmp_path: Path) -> None:
+    sources = SourceCatalog.load()
+    indicators = IndicatorCatalog.load()
+    source = _capmas_source(sources)
+    incoming = tmp_path / "data" / "incoming" / "capmas"
+    incoming.mkdir(parents=True)
+    (incoming / "cpi_2024.csv").write_text(
+        "period,value\n2024-01,10.0\n", encoding="utf-8"
+    )
+    adapter = FileDropAdapter(
+        source, paths=Paths(tmp_path), snapshot_store=_store(tmp_path)
+    )
+    resources = adapter.discover([], _context())
+    snapshot = adapter.snapshot(
+        resources[0], adapter.fetch(resources[0]), _context()
+    )
+    rows = adapter.parse(snapshot)
+    rows[0]["base_year"] = 2015
+    observations = adapter.normalize(
+        rows,
+        indicator=indicators.get("CPI_INFLATION"),
+        mapping=resources[0].mapping,
+        snapshot=snapshot,
+    )
+    assert len(observations) == 1
+    assert observations[0].base_year == 2015
+    assert observations[0].as_row()["base_year"] == 2015
 
 
 # ---------------------------------------------------------------------------

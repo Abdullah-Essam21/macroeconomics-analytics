@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,8 @@ from egypt_macro.io import read_json, utc_now
 from egypt_macro.log import get_logger
 from egypt_macro.periods import CalendarBasis, Frequency, Period
 from egypt_macro.pipeline.common import (
+    ensure_ops_runtime,
+    load_fx_regimes,
     parse_iso_date,
     parse_iso_datetime,
     read_optional_dataset,
@@ -51,14 +53,29 @@ __all__ = [
     "DIM_INDICATOR_SCHEMA",
     "DIM_PERIOD_SCHEMA",
     "DIM_SOURCE_SCHEMA",
+    "GOLD_CONFLICT_COLUMNS",
+    "GOLD_CONFLICT_SCHEMA",
     "GOLD_COVERAGE_COLUMNS",
+    "GOLD_COVERAGE_SCHEMA",
+    "GOLD_FX_REGIME_COLUMNS",
+    "GOLD_FX_REGIME_SCHEMA",
     "GOLD_KPI_COLUMNS",
+    "GOLD_KPI_SCHEMA",
     "GOLD_MACRO_COLUMNS",
+    "GOLD_MACRO_SCHEMA",
+    "GOLD_REBASE_COLUMNS",
+    "GOLD_REBASE_SCHEMA",
     "GOLD_RELATIONSHIP_COLUMNS",
+    "GOLD_RELATIONSHIP_SCHEMA",
+    "GOLD_REVISION_COLUMNS",
+    "GOLD_REVISION_SCHEMA",
     "GOLD_ROLLING_COLUMNS",
+    "GOLD_ROLLING_SCHEMA",
     "OBSERVATION_COLUMNS",
+    "OBSERVATION_SCHEMA",
     "TransformResult",
     "build_dimension_frames",
+    "ensure_schema",
     "normalize_snapshots",
     "observations_frame",
     "run_transform",
@@ -91,6 +108,8 @@ OBSERVATION_COLUMNS: list[str] = [
     "is_current",
     "missingness_code",
     "source_quality",
+    "source_column_name",
+    "base_year",
 ]
 
 OBSERVATION_SCHEMA: dict[str, Any] = {
@@ -113,6 +132,8 @@ OBSERVATION_SCHEMA: dict[str, Any] = {
     "is_current": pl.Boolean,
     "missingness_code": pl.String,
     "source_quality": pl.String,
+    "source_column_name": pl.String,
+    "base_year": pl.Int64,
 }
 
 DIM_INDICATOR_SCHEMA: dict[str, Any] = {
@@ -160,7 +181,23 @@ GOLD_MACRO_COLUMNS: list[str] = [
     "source_id",
     "vintage_date",
     "is_forecast",
+    "base_year",
 ]
+
+GOLD_MACRO_SCHEMA: dict[str, Any] = {
+    "indicator_code": pl.String,
+    "freq": pl.String,
+    "period_start": pl.Date,
+    "period_end": pl.Date,
+    "calendar_basis": pl.String,
+    "fiscal_year": pl.Int64,
+    "value": pl.Float64,
+    "unit": pl.String,
+    "source_id": pl.String,
+    "vintage_date": pl.Date,
+    "is_forecast": pl.Boolean,
+    "base_year": pl.Int64,
+}
 
 GOLD_KPI_COLUMNS: list[str] = [
     "period_start",
@@ -196,12 +233,27 @@ GOLD_COVERAGE_COLUMNS: list[str] = [
     "indicator_code",
     "freq",
     "calendar_basis",
-    "is_forecast",
     "first_period_start",
     "last_period_end",
     "observed_periods",
+    "expected_periods",
+    "coverage_pct",
+    "max_gap",
+    "actual_observed_periods",
+    "actual_expected_periods",
+    "actual_coverage_pct",
+    "forecast_observed_periods",
+    "forecast_expected_periods",
+    "forecast_coverage_pct",
+    "coverage_badge",
     "source_ids",
     "latest_vintage_date",
+    "latest_observation_period_end",
+    "reporting_lag_days",
+    "freshness_badge",
+    "as_of_date",
+    "green_max_days",
+    "yellow_max_days",
 ]
 
 GOLD_RELATIONSHIP_COLUMNS: list[str] = [
@@ -236,6 +288,215 @@ GOLD_ROLLING_COLUMNS: list[str] = [
     "source_resolution",
 ]
 
+GOLD_KPI_SCHEMA: dict[str, Any] = {
+    "period_start": pl.Date,
+    "period_end": pl.Date,
+    "freq": pl.String,
+    "calendar_basis": pl.String,
+    "fiscal_year": pl.Int64,
+    "is_forecast": pl.Boolean,
+    "real_gdp_growth": pl.Float64,
+    "inflation": pl.Float64,
+    "unemployment_rate": pl.Float64,
+    "nominal_interest_rate": pl.Float64,
+    "real_interest_rate": pl.Float64,
+    "exchange_rate_egp_usd": pl.Float64,
+    "exports_usd": pl.Float64,
+    "imports_usd": pl.Float64,
+    "current_account_gdp": pl.Float64,
+    "fdi_usd": pl.Float64,
+    "remittances_usd": pl.Float64,
+    "fiscal_balance_gdp": pl.Float64,
+    "public_debt_gdp": pl.Float64,
+    "gdp_current_usd": pl.Float64,
+    "population": pl.Float64,
+    "gdp_per_capita_usd": pl.Float64,
+    "trade_balance_usd": pl.Float64,
+    "trade_openness_pct": pl.Float64,
+    "fdi_gdp": pl.Float64,
+    "remittances_gdp": pl.Float64,
+    "exact_ex_post_real_rate": pl.Float64,
+}
+
+GOLD_COVERAGE_SCHEMA: dict[str, Any] = {
+    "indicator_code": pl.String,
+    "freq": pl.String,
+    "calendar_basis": pl.String,
+    "first_period_start": pl.Date,
+    "last_period_end": pl.Date,
+    "observed_periods": pl.Int64,
+    "expected_periods": pl.Int64,
+    "coverage_pct": pl.Float64,
+    "max_gap": pl.Int64,
+    "actual_observed_periods": pl.Int64,
+    "actual_expected_periods": pl.Int64,
+    "actual_coverage_pct": pl.Float64,
+    "forecast_observed_periods": pl.Int64,
+    "forecast_expected_periods": pl.Int64,
+    "forecast_coverage_pct": pl.Float64,
+    "coverage_badge": pl.String,
+    "source_ids": pl.String,
+    "latest_vintage_date": pl.Date,
+    "latest_observation_period_end": pl.Date,
+    "reporting_lag_days": pl.Int64,
+    "freshness_badge": pl.String,
+    "as_of_date": pl.Date,
+    "green_max_days": pl.Int64,
+    "yellow_max_days": pl.Int64,
+}
+
+GOLD_RELATIONSHIP_SCHEMA: dict[str, Any] = {
+    "relationship_name": pl.String,
+    "indicator_x": pl.String,
+    "indicator_y": pl.String,
+    "freq": pl.String,
+    "calendar_basis": pl.String,
+    "is_forecast": pl.Boolean,
+    "date_range_start": pl.Date,
+    "date_range_end": pl.Date,
+    "paired_observation_count": pl.Int64,
+    "correlation": pl.Float64,
+    "missingness_treatment": pl.String,
+    "source_resolution": pl.String,
+}
+
+GOLD_ROLLING_SCHEMA: dict[str, Any] = {
+    "relationship_name": pl.String,
+    "indicator_x": pl.String,
+    "indicator_y": pl.String,
+    "freq": pl.String,
+    "calendar_basis": pl.String,
+    "is_forecast": pl.Boolean,
+    "window_periods": pl.Int64,
+    "window_end": pl.Date,
+    "date_range_start": pl.Date,
+    "date_range_end": pl.Date,
+    "paired_observation_count": pl.Int64,
+    "rolling_correlation": pl.Float64,
+    "missingness_treatment": pl.String,
+    "source_resolution": pl.String,
+}
+
+GOLD_REVISION_COLUMNS: list[str] = [
+    "indicator_code",
+    "freq",
+    "period_start",
+    "period_end",
+    "calendar_basis",
+    "source_id",
+    "is_forecast",
+    "vintage_date",
+    "value",
+    "previous_vintage",
+    "previous_value",
+    "absolute_change",
+    "relative_change",
+    "revision_class",
+]
+
+GOLD_REVISION_SCHEMA: dict[str, Any] = {
+    "indicator_code": pl.String,
+    "freq": pl.String,
+    "period_start": pl.Date,
+    "period_end": pl.Date,
+    "calendar_basis": pl.String,
+    "source_id": pl.String,
+    "is_forecast": pl.Boolean,
+    "vintage_date": pl.Date,
+    "value": pl.Float64,
+    "previous_vintage": pl.Date,
+    "previous_value": pl.Float64,
+    "absolute_change": pl.Float64,
+    "relative_change": pl.Float64,
+    "revision_class": pl.String,
+}
+
+GOLD_REBASE_COLUMNS: list[str] = [
+    "indicator_code",
+    "freq",
+    "period_start",
+    "period_end",
+    "calendar_basis",
+    "is_forecast",
+    "event_type",
+    "event_code",
+    "previous_base_year",
+    "new_base_year",
+    "previous_source_id",
+    "new_source_id",
+    "previous_vintage_date",
+    "new_vintage_date",
+]
+
+GOLD_REBASE_SCHEMA: dict[str, Any] = {
+    "indicator_code": pl.String,
+    "freq": pl.String,
+    "period_start": pl.Date,
+    "period_end": pl.Date,
+    "calendar_basis": pl.String,
+    "is_forecast": pl.Boolean,
+    "event_type": pl.String,
+    "event_code": pl.String,
+    "previous_base_year": pl.Int64,
+    "new_base_year": pl.Int64,
+    "previous_source_id": pl.String,
+    "new_source_id": pl.String,
+    "previous_vintage_date": pl.Date,
+    "new_vintage_date": pl.Date,
+}
+
+GOLD_CONFLICT_COLUMNS: list[str] = [
+    "indicator_code",
+    "freq",
+    "period_start",
+    "period_end",
+    "calendar_basis",
+    "is_forecast",
+    "preferred_source_id",
+    "preferred_value",
+    "preferred_vintage_date",
+    "conflicting_source_id",
+    "conflicting_value",
+    "conflicting_vintage_date",
+    "absolute_difference",
+    "relative_difference",
+    "status",
+]
+
+GOLD_CONFLICT_SCHEMA: dict[str, Any] = {
+    "indicator_code": pl.String,
+    "freq": pl.String,
+    "period_start": pl.Date,
+    "period_end": pl.Date,
+    "calendar_basis": pl.String,
+    "is_forecast": pl.Boolean,
+    "preferred_source_id": pl.String,
+    "preferred_value": pl.Float64,
+    "preferred_vintage_date": pl.Date,
+    "conflicting_source_id": pl.String,
+    "conflicting_value": pl.Float64,
+    "conflicting_vintage_date": pl.Date,
+    "absolute_difference": pl.Float64,
+    "relative_difference": pl.Float64,
+    "status": pl.String,
+}
+
+GOLD_FX_REGIME_COLUMNS: list[str] = [
+    "regime_id",
+    "start_date",
+    "end_date",
+    "label",
+    "description",
+]
+
+GOLD_FX_REGIME_SCHEMA: dict[str, Any] = {
+    "regime_id": pl.String,
+    "start_date": pl.Date,
+    "end_date": pl.Date,
+    "label": pl.String,
+    "description": pl.String,
+}
+
 _BRONZE_REGISTRY_COLUMNS = [
     "snapshot_id",
     "source_id",
@@ -260,12 +521,45 @@ _BRONZE_RAW_COLUMNS = [
     "source_period",
     "source_frequency",
     "source_value",
+    "source_column_name",
     "source_unit",
     "source_status",
     "source_vintage_date",
     "raw_row_hash",
     "loaded_at",
 ]
+
+_BRONZE_REGISTRY_SCHEMA: dict[str, Any] = {
+    "snapshot_id": pl.String,
+    "source_id": pl.String,
+    "source_url": pl.String,
+    "source_file": pl.String,
+    "retrieved_at": pl.Datetime("us"),
+    "vintage_date": pl.Date,
+    "sha256": pl.String,
+    "content_type": pl.String,
+    "license_url": pl.String,
+    "ingestion_run_id": pl.String,
+    "row_count": pl.Int64,
+    "status": pl.String,
+    "created_at": pl.Datetime("us"),
+}
+
+_BRONZE_RAW_SCHEMA: dict[str, Any] = {
+    "snapshot_id": pl.String,
+    "source_id": pl.String,
+    "source_series_code": pl.String,
+    "source_series_name": pl.String,
+    "source_period": pl.String,
+    "source_frequency": pl.String,
+    "source_value": pl.String,
+    "source_column_name": pl.String,
+    "source_unit": pl.String,
+    "source_status": pl.String,
+    "source_vintage_date": pl.Date,
+    "raw_row_hash": pl.String,
+    "loaded_at": pl.Datetime("us"),
+}
 
 
 @dataclass(frozen=True)
@@ -279,6 +573,10 @@ class TransformResult:
     macro_series: int
     kpi_macro: int
     coverage: int
+    revisions: int
+    rebase_events: int
+    source_conflicts: int
+    fx_regimes: int
     relationship_correlations: int
     relationship_rolling: int
     outputs: dict[str, Path]
@@ -292,6 +590,20 @@ class TransformResult:
 def _frame(rows: Sequence[dict[str, Any]], schema: dict[str, Any]) -> pl.DataFrame:
     columns = {name: [row.get(name) for row in rows] for name in schema}
     return pl.DataFrame(columns, schema=schema)
+
+
+def ensure_schema(frame: pl.DataFrame, schema: dict[str, Any]) -> pl.DataFrame:
+    """Fill missing columns with typed nulls and return the schema order."""
+    missing = [
+        pl.lit(None, dtype=dtype).alias(name)
+        for name, dtype in schema.items()
+        if name not in frame.columns
+    ]
+    if missing:
+        frame = frame.with_columns(missing)
+    return frame.select(
+        [pl.col(name).cast(dtype, strict=False).alias(name) for name, dtype in schema.items()]
+    )
 
 
 def observations_frame(observations: Sequence[NormalizedObservation]) -> pl.DataFrame:
@@ -518,6 +830,8 @@ def _align_monthly_to_annual(
                     missingness_code=point.missingness_code,
                     source_quality=None,
                     is_current=False,
+                    source_column_name=first.source_column_name,
+                    base_year=first.base_year,
                 )
             )
     return aligned
@@ -630,7 +944,7 @@ def _load_bronze(
         _insert_frame(
             con,
             "_bronze_registry",
-            registry.select(_BRONZE_REGISTRY_COLUMNS),
+            ensure_schema(registry, _BRONZE_REGISTRY_SCHEMA),
             "bronze.snapshot_registry",
             _BRONZE_REGISTRY_COLUMNS,
         )
@@ -638,7 +952,7 @@ def _load_bronze(
         _insert_frame(
             con,
             "_bronze_raw",
-            raw.select(_BRONZE_RAW_COLUMNS),
+            ensure_schema(raw, _BRONZE_RAW_SCHEMA),
             "bronze.observations_raw",
             _BRONZE_RAW_COLUMNS,
         )
@@ -705,6 +1019,7 @@ def transform(
     indicators: IndicatorCatalog | None = None,
     app: AppConfig | None = None,
     run_id: str | None = None,
+    as_of_date: date | None = None,
     logger: Any | None = None,
 ) -> TransformResult:
     """Run normalization + the SQL DAG and write Silver/Gold Parquet datasets."""
@@ -725,6 +1040,7 @@ def transform(
 
     resolved_sql_dir = Path(sql_dir) if sql_dir is not None else resolved_paths.sql
     resolved_run_id = run_id or new_run_id()
+    resolved_as_of_date = as_of_date or date.today()
     started_at = utc_now()
 
     observations = normalize_snapshots(
@@ -740,13 +1056,25 @@ def transform(
 
     con = duckdb.connect(":memory:")
     try:
+        def load_silver_inputs(connection: Any) -> None:
+            _load_silver_inputs(connection, dimensions, observations_df)
+            ensure_ops_runtime(
+                connection,
+                app=resolved_app,
+                sources=resolved_sources,
+                as_of_date=resolved_as_of_date,
+            )
+            load_fx_regimes(
+                connection,
+                resolved_app.fx_regimes,
+                table="silver.fx_regimes",
+            )
+
         hooks = {
             "20_silver/001_dimensions.sql": lambda connection: _load_bronze(
                 connection, bronze_registry, bronze_raw
             ),
-            "20_silver/020_current_views.sql": lambda connection: _load_silver_inputs(
-                connection, dimensions, observations_df
-            ),
+            "20_silver/020_current_views.sql": load_silver_inputs,
         }
         runner = SqlRunner(
             resolved_sql_dir,
@@ -771,7 +1099,7 @@ def transform(
         coverage_df = con.execute(
             f"SELECT {', '.join(GOLD_COVERAGE_COLUMNS)} "
             "FROM gold.coverage "
-            "ORDER BY indicator_code, freq, calendar_basis, is_forecast"
+            "ORDER BY indicator_code, freq, calendar_basis"
         ).pl()
         relationships_df = con.execute(
             f"SELECT {', '.join(GOLD_RELATIONSHIP_COLUMNS)} "
@@ -784,6 +1112,29 @@ def transform(
             "ORDER BY relationship_name, freq, calendar_basis, is_forecast, "
             "window_periods, window_end"
         ).pl()
+        revisions_df = con.execute(
+            f"SELECT {', '.join(GOLD_REVISION_COLUMNS)} "
+            "FROM gold.revisions "
+            "ORDER BY indicator_code, freq, calendar_basis, period_start, "
+            "source_id, is_forecast, vintage_date"
+        ).pl()
+        rebase_df = con.execute(
+            f"SELECT {', '.join(GOLD_REBASE_COLUMNS)} "
+            "FROM gold.rebase_events "
+            "ORDER BY indicator_code, freq, calendar_basis, period_start, "
+            "event_type, new_vintage_date"
+        ).pl()
+        conflicts_df = con.execute(
+            f"SELECT {', '.join(GOLD_CONFLICT_COLUMNS)} "
+            "FROM gold.source_conflicts "
+            "ORDER BY indicator_code, freq, calendar_basis, period_start, "
+            "is_forecast, conflicting_source_id"
+        ).pl()
+        fx_regimes_df = con.execute(
+            f"SELECT {', '.join(GOLD_FX_REGIME_COLUMNS)} "
+            "FROM gold.fx_regimes "
+            "ORDER BY start_date, regime_id"
+        ).pl()
     finally:
         con.close()
 
@@ -794,6 +1145,10 @@ def transform(
         "gold_coverage": resolved_paths.gold_coverage,
         "gold_relationship_correlations": resolved_paths.gold_relationship_correlations,
         "gold_relationship_rolling": resolved_paths.gold_relationship_rolling,
+        "gold_revisions": resolved_paths.gold_revisions,
+        "gold_rebase_events": resolved_paths.gold_rebase_events,
+        "gold_source_conflicts": resolved_paths.gold_source_conflicts,
+        "gold_fx_regimes": resolved_paths.gold_fx_regimes,
     }
 
     write_dataset(
@@ -814,6 +1169,10 @@ def transform(
     write_dataset(coverage_df, resolved_paths.gold_coverage)
     write_dataset(relationships_df, resolved_paths.gold_relationship_correlations)
     write_dataset(rolling_df, resolved_paths.gold_relationship_rolling)
+    write_dataset(revisions_df, resolved_paths.gold_revisions)
+    write_dataset(rebase_df, resolved_paths.gold_rebase_events)
+    write_dataset(conflicts_df, resolved_paths.gold_source_conflicts)
+    write_dataset(fx_regimes_df, resolved_paths.gold_fx_regimes)
 
     finished_at = utc_now()
     active_logger.info(
@@ -831,6 +1190,10 @@ def transform(
         macro_series=macro_df.height,
         kpi_macro=kpi_df.height,
         coverage=coverage_df.height,
+        revisions=revisions_df.height,
+        rebase_events=rebase_df.height,
+        source_conflicts=conflicts_df.height,
+        fx_regimes=fx_regimes_df.height,
         relationship_correlations=relationships_df.height,
         relationship_rolling=rolling_df.height,
         outputs=outputs,

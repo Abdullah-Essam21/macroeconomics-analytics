@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import statistics
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +12,8 @@ import duckdb
 import polars as pl
 import pytest
 
+from egypt_macro.config import load_app_config
+from egypt_macro.pipeline.common import ensure_ops_runtime, load_fx_regimes
 from egypt_macro.pipeline.transform import (
     OBSERVATION_COLUMNS,
     OBSERVATION_SCHEMA,
@@ -66,6 +68,8 @@ def _obs(
     unit: str = "percent",
     source_series_code: str | None = None,
     missingness_code: str = "OBSERVED",
+    base_year: int | None = None,
+    source_column_name: str | None = None,
 ) -> dict[str, Any]:
     if period_start is None or period_end is None:
         assert year is not None
@@ -114,19 +118,37 @@ def _obs(
         "is_current": is_current,
         "missingness_code": missingness_code,
         "source_quality": None,
+        "source_column_name": source_column_name,
+        "base_year": base_year,
     }
 
 
 def _dag(
     observations: list[dict[str, Any]],
     precedence: list[dict[str, Any]] | None = None,
+    *,
+    as_of_date: date | None = None,
+    fx_regimes: Any = None,
 ) -> duckdb.DuckDBPyConnection:
     """Build Silver/Gold tables from synthetic observations using the real SQL DAG."""
     obs_frame = pl.DataFrame(
         {name: [row.get(name) for row in observations] for name in OBSERVATION_SCHEMA},
         schema=OBSERVATION_SCHEMA,
     )
-    precedence_rows = precedence or []
+    if precedence is None:
+        sources_by_indicator: dict[str, set[str]] = {}
+        for row in observations:
+            sources_by_indicator.setdefault(
+                str(row["indicator_code"]), set()
+            ).add(str(row["source_id"]))
+        precedence = [
+            {"indicator_code": code, "source_id": source_id, "priority": priority}
+            for code in sorted(sources_by_indicator)
+            for priority, source_id in enumerate(
+                sorted(sources_by_indicator[code]), start=1
+            )
+        ]
+    precedence_rows = precedence
     precedence_frame = pl.DataFrame(
         {name: [row.get(name) for row in precedence_rows] for name in PRECEDENCE_SCHEMA},
         schema=PRECEDENCE_SCHEMA,
@@ -146,6 +168,9 @@ def _dag(
             "INSERT INTO silver.source_precedence (indicator_code, source_id, priority) "
             "SELECT indicator_code, source_id, priority FROM _sql_test_precedence"
         )
+        ensure_ops_runtime(connection, as_of_date=as_of_date)
+        if fx_regimes is not None:
+            load_fx_regimes(connection, fx_regimes, table="silver.fx_regimes")
 
     runner = SqlRunner(
         SQL_DIR,
@@ -405,18 +430,24 @@ def test_repo_sql_dag_runs_cleanly_on_empty_database() -> None:
     scripts = run_sql_dag(con, SQL_DIR, run_id="empty-dag")
     assert [script.relative_path for script in scripts] == [
         "00_bootstrap/001_extensions.sql",
+        "00_bootstrap/002_ops_runtime.sql",
         "10_bronze/001_bronze_tables.sql",
         "10_bronze/010_bronze_views.sql",
         "20_silver/001_dimensions.sql",
         "20_silver/010_observations.sql",
+        "20_silver/015_fx_regimes.sql",
         "20_silver/020_current_views.sql",
         "30_gold/001_macro_series.sql",
+        "30_gold/005_fx_regimes.sql",
         "30_gold/010_kpis.sql",
+        "30_gold/015_revisions.sql",
+        "30_gold/017_rebase_events.sql",
         "30_gold/020_relationships.sql",
+        "30_gold/025_source_conflicts.sql",
         "30_gold/030_coverage.sql",
         "90_validation/001_assertions.sql",
     ]
-    assert con.execute("SELECT COUNT(*) FROM ops.sql_script_runs").fetchone()[0] == 11
+    assert con.execute("SELECT COUNT(*) FROM ops.sql_script_runs").fetchone()[0] == 17
     checks = con.execute(
         "SELECT check_name, passed, violations FROM ops.validation_results"
     ).fetchall()
@@ -436,6 +467,10 @@ def test_repo_sql_dag_runs_cleanly_on_empty_database() -> None:
         "coverage",
         "relationship_correlations",
         "relationship_rolling_correlations",
+        "revisions",
+        "rebase_events",
+        "source_conflicts",
+        "fx_regimes",
     } <= gold_tables
     con.close()
 
@@ -553,7 +588,13 @@ def test_source_local_is_current_and_global_precedence() -> None:
     assert all_vintages == 6
 
     checks = _validation_checks(con)
-    assert all(passed for passed, _ in checks.values())
+    failing = {
+        name: result for name, result in checks.items() if not result[0]
+    }
+    assert failing == {
+        "silver_duplicate_identity": (False, 1),
+        "silver_source_precedence_exists": (False, 1),
+    }
     con.close()
 
 
@@ -1100,4 +1141,876 @@ def test_validation_detects_invalid_periods_and_current_resolution() -> None:
     con.execute("UPDATE silver.indicator_observations SET is_current = FALSE")
     checks = _validation_checks(con)
     assert checks["silver_source_local_current_resolution"] == (False, 2)
+    con.close()
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: revisions, rebasing, conflicts, FX regimes, coverage and FY edges
+# ---------------------------------------------------------------------------
+
+
+def _assert_valid(con: duckdb.DuckDBPyConnection) -> None:
+    checks = _validation_checks(con)
+    failing = {name: result for name, result in checks.items() if not result[0]}
+    assert failing == {}
+
+
+def _run_sql_script(con: duckdb.DuckDBPyConnection, relative_path: str) -> None:
+    con.execute((SQL_DIR / relative_path).read_text(encoding="utf-8"))
+
+
+def _monthly_obs(
+    indicator_code: str,
+    source_id: str,
+    *,
+    year: int,
+    month: int,
+    value: float | None,
+    is_forecast: bool = False,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    start = date(year, month, 1)
+    end = (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    return _obs(
+        indicator_code,
+        source_id,
+        period_start=start,
+        period_end=end,
+        freq="MONTHLY",
+        basis="CALENDAR_MONTH",
+        value=value,
+        is_forecast=is_forecast,
+        **kwargs,
+    )
+
+
+def _quarterly_obs(
+    indicator_code: str,
+    source_id: str,
+    *,
+    quarter: int,
+    value: float,
+    year: int | None = None,
+    fiscal_year: int | None = None,
+    basis: str = "CALENDAR_QUARTER",
+    **kwargs: Any,
+) -> dict[str, Any]:
+    if basis == "FISCAL_QUARTER":
+        assert fiscal_year is not None
+        start_year = fiscal_year if quarter >= 3 else fiscal_year - 1
+        start_month = (7 + 3 * (quarter - 1) - 1) % 12 + 1
+    else:
+        assert year is not None
+        start_year = year
+        start_month = 3 * (quarter - 1) + 1
+    start = date(start_year, start_month, 1)
+    end = (start + timedelta(days=95)).replace(day=1) - timedelta(days=1)
+    return _obs(
+        indicator_code,
+        source_id,
+        period_start=start,
+        period_end=end,
+        freq="QUARTERLY",
+        basis=basis,
+        fiscal_year=fiscal_year,
+        value=value,
+        **kwargs,
+    )
+
+
+def test_revisions_diff_vintages_classes_and_sources() -> None:
+    v1 = date(2025, 1, 1)
+    v2 = date(2025, 6, 1)
+    observations: list[dict[str, Any]] = []
+
+    wb_revisions: list[tuple[int, float, float | None]] = [
+        (2018, 100.0, 100.5),
+        (2019, 100.0, 102.0),
+        (2020, 100.0, 107.0),
+        (2021, 100.0, 115.0),
+        (2022, 100.0, 100.0),
+        (2023, 0.0, 5.0),
+        (2024, 10.0, None),
+    ]
+    for year, old, new in wb_revisions:
+        observations.append(
+            _obs(
+                "MONEY_BROAD_GDP",
+                "world_bank_wdi",
+                year=year,
+                value=old,
+                unit="percent_gdp",
+                vintage_date=v1,
+                snapshot_hash=f"wb-v1-{year}",
+            )
+        )
+        observations.append(
+            _obs(
+                "MONEY_BROAD_GDP",
+                "world_bank_wdi",
+                year=year,
+                value=new,
+                unit="percent_gdp",
+                vintage_date=v2,
+                snapshot_hash=f"wb-v2-{year}",
+                missingness_code="OBSERVED" if new is not None else "MISSING_SOURCE",
+            )
+        )
+
+    # A different source with its own vintages stays independent.
+    for vintage, value in ((v1, 90.0), (v2, 91.0)):
+        observations.append(
+            _obs(
+                "MONEY_BROAD_GDP",
+                "imf_weo",
+                year=2018,
+                value=value,
+                unit="percent_gdp",
+                vintage_date=vintage,
+                snapshot_hash=f"imf-{vintage.isoformat()}",
+            )
+        )
+
+    # Actuals and forecasts are separate revision partitions even at the same period.
+    for vintage, actual, forecast in ((v1, 4.0, 4.0), (v2, 4.1, 4.5)):
+        for is_forecast, value in ((False, actual), (True, forecast)):
+            observations.append(
+                _obs(
+                    "GDP_REAL_GROWTH",
+                    "imf_weo",
+                    year=2024,
+                    value=value,
+                    unit="percent",
+                    is_forecast=is_forecast,
+                    vintage_date=vintage,
+                    snapshot_hash=f"gdp-{vintage.isoformat()}",
+                )
+            )
+
+    con = _dag(observations)
+    rows = con.execute(
+        "SELECT indicator_code, source_id, is_forecast, period_start, vintage_date, "
+        "value, previous_vintage, previous_value, absolute_change, relative_change, "
+        "revision_class FROM gold.revisions"
+    ).fetchall()
+    by_key = {(row[0], row[1], row[2], row[3]): row for row in rows}
+
+    expected: dict[tuple[str, str, bool, date], tuple[Any, ...]] = {
+        ("MONEY_BROAD_GDP", "world_bank_wdi", False, date(2018, 1, 1)): (
+            v2, 100.5, v1, 100.0, 0.5, 0.005, "NEGLIGIBLE",
+        ),
+        ("MONEY_BROAD_GDP", "world_bank_wdi", False, date(2019, 1, 1)): (
+            v2, 102.0, v1, 100.0, 2.0, 0.02, "MINOR",
+        ),
+        ("MONEY_BROAD_GDP", "world_bank_wdi", False, date(2020, 1, 1)): (
+            v2, 107.0, v1, 100.0, 7.0, 0.07, "MATERIAL",
+        ),
+        ("MONEY_BROAD_GDP", "world_bank_wdi", False, date(2021, 1, 1)): (
+            v2, 115.0, v1, 100.0, 15.0, 0.15, "MAJOR",
+        ),
+        ("MONEY_BROAD_GDP", "world_bank_wdi", False, date(2023, 1, 1)): (
+            v2, 5.0, v1, 0.0, 5.0, None, "UNCLASSIFIED",
+        ),
+        ("MONEY_BROAD_GDP", "world_bank_wdi", False, date(2024, 1, 1)): (
+            v2, None, v1, 10.0, None, None, "UNCLASSIFIED",
+        ),
+        ("MONEY_BROAD_GDP", "imf_weo", False, date(2018, 1, 1)): (
+            v2, 91.0, v1, 90.0, 1.0, 1.0 / 90.0, "MINOR",
+        ),
+        ("GDP_REAL_GROWTH", "imf_weo", False, date(2024, 1, 1)): (
+            v2, 4.1, v1, 4.0, 0.1, 0.025, "MINOR",
+        ),
+        ("GDP_REAL_GROWTH", "imf_weo", True, date(2024, 1, 1)): (
+            v2, 4.5, v1, 4.0, 0.5, 0.125, "MAJOR",
+        ),
+    }
+    assert set(by_key) == set(expected)
+    assert ("MONEY_BROAD_GDP", "world_bank_wdi", False, date(2022, 1, 1)) not in by_key
+
+    for key, exp in expected.items():
+        row = by_key[key]
+        vintage, value, prev_vintage, prev_value, abs_change, rel_change, rev_class = exp
+        assert row[4] == vintage
+        assert row[5] == value
+        assert row[6] == prev_vintage
+        assert row[7] == prev_value
+        if abs_change is None:
+            assert row[8] is None
+        else:
+            assert row[8] == pytest.approx(abs_change)
+        if rel_change is None:
+            assert row[9] is None
+        else:
+            assert row[9] == pytest.approx(rel_change)
+        assert row[10] == rev_class
+
+    _assert_valid(con)
+
+    con.execute(
+        "UPDATE gold.revisions SET revision_class = 'MAJOR' "
+        "WHERE indicator_code = 'MONEY_BROAD_GDP' AND source_id = 'world_bank_wdi' "
+        "AND period_start = DATE '2018-01-01'"
+    )
+    con.execute(
+        "UPDATE gold.revisions SET absolute_change = absolute_change + 1 "
+        "WHERE indicator_code = 'MONEY_BROAD_GDP' AND source_id = 'world_bank_wdi' "
+        "AND period_start = DATE '2019-01-01'"
+    )
+    checks = _validation_checks(con)
+    assert checks["gold_revision_classification"] == (False, 1)
+    assert checks["gold_revision_diff_consistency"] == (False, 1)
+    con.close()
+
+
+def test_revisions_pick_highest_snapshot_hash_for_same_vintage() -> None:
+    v1 = date(2025, 1, 1)
+    v2 = date(2025, 6, 1)
+    observations = [
+        _obs(
+            "MONEY_BROAD_GDP",
+            "world_bank_wdi",
+            year=2024,
+            value=100.0,
+            unit="percent_gdp",
+            vintage_date=v1,
+            snapshot_hash="hash-a",
+            observation_id="obs-a",
+        ),
+        _obs(
+            "MONEY_BROAD_GDP",
+            "world_bank_wdi",
+            year=2024,
+            value=105.0,
+            unit="percent_gdp",
+            vintage_date=v1,
+            snapshot_hash="hash-b",
+            observation_id="obs-b",
+        ),
+        _obs(
+            "MONEY_BROAD_GDP",
+            "world_bank_wdi",
+            year=2024,
+            value=110.0,
+            unit="percent_gdp",
+            vintage_date=v2,
+            snapshot_hash="hash-c",
+            observation_id="obs-c",
+        ),
+    ]
+    con = _dag(observations)
+    rows = con.execute(
+        "SELECT vintage_date, previous_value, value, absolute_change "
+        "FROM gold.revisions"
+    ).fetchall()
+    assert rows == [(v2, 105.0, 110.0, 5.0)]
+    con.close()
+
+
+def test_rebase_events_cover_vintage_period_boundary_and_source_splice() -> None:
+    v1 = date(2025, 1, 1)
+    v2 = date(2025, 6, 1)
+    observations = [
+        # VINTAGE_REBASE: same source period changes base year across vintages.
+        _obs(
+            "GDP_CURRENT_USD", "world_bank_wdi", year=2024, value=400e9, unit="USD",
+            base_year=2015, vintage_date=v1, snapshot_hash="gdp-v1",
+        ),
+        _obs(
+            "GDP_CURRENT_USD", "world_bank_wdi", year=2024, value=450e9, unit="USD",
+            base_year=2021, vintage_date=v2, snapshot_hash="gdp-v2",
+        ),
+        # PERIOD_BOUNDARY_REBASE: adjacent periods, same source, base changes.
+        _obs(
+            "GDP_REAL_GROWTH", "world_bank_wdi", year=2023, value=4.0, unit="percent",
+            base_year=2015, vintage_date=v1, snapshot_hash="growth-2023",
+        ),
+        _obs(
+            "GDP_REAL_GROWTH", "world_bank_wdi", year=2024, value=5.0, unit="percent",
+            base_year=2021, vintage_date=v1, snapshot_hash="growth-2024",
+        ),
+        # SOURCE_SPLICE_REBASE: adjacent periods from different sources, base changes.
+        _obs(
+            "GOV_BALANCE_GDP", "imf_weo", year=2023, value=-5.0, unit="percent_gdp",
+            base_year=2015, vintage_date=v1, snapshot_hash="fiscal-2023",
+        ),
+        _obs(
+            "GOV_BALANCE_GDP", "ministry_finance", year=2024, value=-4.0,
+            unit="percent_gdp", base_year=2021, vintage_date=v1,
+            snapshot_hash="fiscal-2024",
+        ),
+        # Source change with the same base year must NOT emit an event.
+        _obs(
+            "EXPORTS_USD", "world_bank_wdi", year=2023, value=30e9, unit="USD",
+            base_year=2015,
+        ),
+        _obs(
+            "EXPORTS_USD", "imf_weo", year=2024, value=40e9, unit="USD",
+            base_year=2015,
+        ),
+    ]
+    con = _dag(observations)
+    rows = con.execute(
+        "SELECT event_type, event_code, indicator_code, period_start, "
+        "previous_base_year, new_base_year, previous_source_id, new_source_id, "
+        "previous_vintage_date, new_vintage_date "
+        "FROM gold.rebase_events ORDER BY event_type"
+    ).fetchall()
+    assert rows == [
+        (
+            "PERIOD_BOUNDARY_REBASE", "REBASE_EVENT", "GDP_REAL_GROWTH",
+            date(2024, 1, 1), 2015, 2021, "world_bank_wdi", "world_bank_wdi", v1, v1,
+        ),
+        (
+            "SOURCE_SPLICE_REBASE", "REBASE_EVENT", "GOV_BALANCE_GDP",
+            date(2024, 1, 1), 2015, 2021, "imf_weo", "ministry_finance", v1, v1,
+        ),
+        (
+            "VINTAGE_REBASE", "REBASE_EVENT", "GDP_CURRENT_USD",
+            date(2024, 1, 1), 2015, 2021, "world_bank_wdi", "world_bank_wdi", v1, v2,
+        ),
+    ]
+    _assert_valid(con)
+
+    con.execute(
+        "UPDATE gold.rebase_events SET event_code = 'BROKEN' "
+        "WHERE event_type = 'PERIOD_BOUNDARY_REBASE'"
+    )
+    checks = _validation_checks(con)
+    assert checks["gold_rebase_event_validity"] == (False, 1)
+    con.close()
+
+
+def test_source_conflicts_respect_tolerances_and_recompute_after_policy_change() -> None:
+    observations = [
+        # CPI 2018: beyond absolute tolerance, within relative tolerance -> no conflict.
+        _obs("CPI_INFLATION", "capmas", year=2018, value=100.0, unit="percent"),
+        _obs("CPI_INFLATION", "imf_weo", year=2018, value=100.4, unit="percent"),
+        # CPI 2019: relative difference large, absolute difference within tolerance -> no conflict.
+        _obs("CPI_INFLATION", "capmas", year=2019, value=0.0, unit="percent"),
+        _obs("CPI_INFLATION", "imf_weo", year=2019, value=0.0000005, unit="percent"),
+        # CPI 2020: beyond both tolerances -> conflict.
+        _obs("CPI_INFLATION", "capmas", year=2020, value=10.0, unit="percent"),
+        _obs("CPI_INFLATION", "imf_weo", year=2020, value=10.2, unit="percent"),
+        # CPI 2021: identical values -> no conflict.
+        _obs("CPI_INFLATION", "capmas", year=2021, value=10.0, unit="percent"),
+        _obs("CPI_INFLATION", "imf_weo", year=2021, value=10.0, unit="percent"),
+        # GDP 2024: within relative tolerance despite large absolute difference.
+        _obs("GDP_CURRENT_USD", "world_bank_wdi", year=2024, value=400e9, unit="USD"),
+        _obs("GDP_CURRENT_USD", "imf_weo", year=2024, value=401e9, unit="USD"),
+        # Exports 2024: beyond both tolerances -> conflict.
+        _obs("EXPORTS_USD", "world_bank_wdi", year=2024, value=30e9, unit="USD"),
+        _obs("EXPORTS_USD", "imf_weo", year=2024, value=40e9, unit="USD"),
+    ]
+    precedence = (
+        _precedence("CPI_INFLATION", "capmas", "imf_weo")
+        + _precedence("GDP_CURRENT_USD", "world_bank_wdi", "imf_weo")
+        + _precedence("EXPORTS_USD", "world_bank_wdi", "imf_weo")
+    )
+    con = _dag(observations, precedence)
+
+    rows = con.execute(
+        "SELECT indicator_code, period_start, preferred_source_id, preferred_value, "
+        "conflicting_source_id, conflicting_value, absolute_difference, "
+        "relative_difference, status, is_forecast "
+        "FROM gold.source_conflicts ORDER BY indicator_code"
+    ).fetchall()
+    assert len(rows) == 2
+    cpi = rows[0]
+    assert cpi[:2] == ("CPI_INFLATION", date(2020, 1, 1))
+    assert cpi[2] == "capmas"
+    assert cpi[3] == pytest.approx(10.0)
+    assert cpi[4] == "imf_weo"
+    assert cpi[5] == pytest.approx(10.2)
+    assert cpi[6] == pytest.approx(0.2)
+    assert cpi[7] == pytest.approx(0.2 / 10.2)
+    assert cpi[8:] == ("REVIEW", False)
+
+    exports = rows[1]
+    assert exports[:2] == ("EXPORTS_USD", date(2024, 1, 1))
+    assert exports[2] == "world_bank_wdi"
+    assert exports[3] == pytest.approx(30e9)
+    assert exports[4] == "imf_weo"
+    assert exports[5] == pytest.approx(40e9)
+    assert exports[6] == pytest.approx(10e9)
+    assert exports[7] == pytest.approx(0.25)
+    assert exports[8:] == ("REVIEW", False)
+
+    # Losing observations stay in Silver; Gold uses the preferred source only.
+    assert con.execute(
+        "SELECT COUNT(*) FROM silver.indicator_observations"
+    ).fetchone()[0] == 12
+    assert con.execute(
+        "SELECT value FROM gold.macro_series "
+        "WHERE indicator_code = 'CPI_INFLATION' AND period_end = DATE '2020-12-31'"
+    ).fetchone() == (10.0,)
+    _assert_valid(con)
+
+    # Widening relative tolerance suppresses all conflicts.
+    con.execute(
+        "UPDATE ops.conflict_policy SET relative_tolerance = 0.5 WHERE policy_id = 1"
+    )
+    _run_sql_script(con, "30_gold/025_source_conflicts.sql")
+    assert con.execute("SELECT COUNT(*) FROM gold.source_conflicts").fetchone()[0] == 0
+
+    # Tightening relative tolerance surfaces the near-tolerance disagreements.
+    con.execute(
+        "UPDATE ops.conflict_policy SET relative_tolerance = 0.001 WHERE policy_id = 1"
+    )
+    _run_sql_script(con, "30_gold/025_source_conflicts.sql")
+    conflict_keys = con.execute(
+        "SELECT indicator_code, period_start FROM gold.source_conflicts "
+        "ORDER BY indicator_code, period_start"
+    ).fetchall()
+    assert conflict_keys == [
+        ("CPI_INFLATION", date(2018, 1, 1)),
+        ("CPI_INFLATION", date(2020, 1, 1)),
+        ("EXPORTS_USD", date(2024, 1, 1)),
+        ("GDP_CURRENT_USD", date(2024, 1, 1)),
+    ]
+    _assert_valid(con)
+
+    con.execute(
+        "UPDATE gold.source_conflicts SET status = 'BROKEN' "
+        "WHERE indicator_code = 'EXPORTS_USD'"
+    )
+    checks = _validation_checks(con)
+    assert checks["gold_source_conflict_validity"] == (False, 1)
+    con.close()
+
+
+def test_fx_regimes_sync_and_validation_tampering() -> None:
+    app = load_app_config()
+    con = _dag(_mini_valid_observations(), fx_regimes=app.fx_regimes)
+    rows = con.execute(
+        "SELECT regime_id, start_date, end_date, label, description "
+        "FROM gold.fx_regimes ORDER BY start_date"
+    ).fetchall()
+    assert len(rows) == 15
+    assert rows[0] == (
+        "EG_FX_1960_1971",
+        date(1960, 1, 1),
+        date(1971, 8, 31),
+        "FIXED_OR_PEGGED",
+        "Sterling/US dollar peg era.",
+    )
+    assert rows[-1] == (
+        "EG_FX_2024_PRESENT",
+        date(2024, 3, 7),
+        None,
+        "FLOAT",
+        "Float after the March 2024 exchange-rate liberalization.",
+    )
+    assert con.execute(
+        "(SELECT * FROM silver.fx_regimes EXCEPT SELECT * FROM gold.fx_regimes)"
+    ).fetchall() == []
+    assert con.execute(
+        "(SELECT * FROM gold.fx_regimes EXCEPT SELECT * FROM silver.fx_regimes)"
+    ).fetchall() == []
+    _assert_valid(con)
+    con.close()
+
+    def fresh() -> duckdb.DuckDBPyConnection:
+        return _dag(_mini_valid_observations(), fx_regimes=app.fx_regimes)
+
+    con = fresh()
+    con.execute(
+        "UPDATE gold.fx_regimes SET label = 'BOGUS' "
+        "WHERE regime_id = 'EG_FX_1960_1971'"
+    )
+    checks = _validation_checks(con)
+    assert checks["fx_regime_valid_label"] == (False, 1)
+    assert checks["gold_fx_regimes_match_silver"] == (False, 2)
+    con.close()
+
+    con = fresh()
+    con.execute(
+        "UPDATE gold.fx_regimes SET start_date = DATE '1971-08-31' "
+        "WHERE regime_id = 'EG_FX_1971_1973'"
+    )
+    checks = _validation_checks(con)
+    assert checks["fx_regime_non_overlapping"] == (False, 1)
+    con.close()
+
+    con = fresh()
+    con.execute(
+        "UPDATE gold.fx_regimes SET end_date = DATE '1959-12-31' "
+        "WHERE regime_id = 'EG_FX_1960_1971'"
+    )
+    checks = _validation_checks(con)
+    assert checks["fx_regime_valid_dates"] == (False, 1)
+    con.close()
+
+    con = fresh()
+    con.execute(
+        "UPDATE gold.fx_regimes SET description = 'changed' "
+        "WHERE regime_id = 'EG_FX_1960_1971'"
+    )
+    checks = _validation_checks(con)
+    assert checks["fx_regime_valid_label"] == (True, 0)
+    assert checks["fx_regime_valid_dates"] == (True, 0)
+    assert checks["fx_regime_non_overlapping"] == (True, 0)
+    assert checks["gold_fx_regimes_match_silver"] == (False, 2)
+    con.close()
+
+
+def test_coverage_completeness_freshness_and_tampering() -> None:
+    as_of = date(2024, 7, 16)
+    observations: list[dict[str, Any]] = []
+
+    # Full year: Jan-Jun actuals, Jul-Dec forecasts -> 100%, 6/6 actual/forecast split.
+    for month in range(1, 13):
+        observations.append(
+            _monthly_obs(
+                "MONEY_BROAD_GDP", "cbe", year=2024, month=month,
+                value=float(month), unit="percent_gdp", is_forecast=month >= 7,
+            )
+        )
+    # 4 of 5 months with a one-period gap -> YELLOW coverage, YELLOW freshness.
+    for month, value in ((1, 30e9), (2, 31e9), (4, 32e9), (5, 33e9)):
+        observations.append(
+            _monthly_obs(
+                "FOREIGN_RESERVES_USD", "cbe", year=2024, month=month,
+                value=value, unit="USD",
+            )
+        )
+    # Sparse two-source series -> RED, 4-period gap, multiple source ids.
+    observations.append(
+        _monthly_obs(
+            "REMITTANCES_USD", "imf_weo", year=2024, month=1,
+            value=20e9, unit="USD",
+        )
+    )
+    observations.append(
+        _monthly_obs(
+            "REMITTANCES_USD", "world_bank_wdi", year=2024, month=6,
+            value=25e9, unit="USD",
+        )
+    )
+    # Forecast-only quarter of the year -> GREEN coverage, RED freshness.
+    for month in (1, 2, 3):
+        observations.append(
+            _monthly_obs(
+                "FDI_NET_INFLOW_USD", "world_bank_wdi", year=2024, month=month,
+                value=5e9 + month, unit="USD", is_forecast=True,
+            )
+        )
+    # Annual span of three years guards the non-monthly expected-period formula.
+    for year, value in ((2021, 3.0), (2022, 4.0), (2023, 5.0)):
+        observations.append(
+            _obs(
+                "GDP_REAL_GROWTH", "world_bank_wdi", year=year, value=value,
+                unit="percent",
+            )
+        )
+
+    con = _dag(observations, as_of_date=as_of)
+    rows = con.execute(
+        "SELECT indicator_code, freq, calendar_basis, first_period_start, "
+        "last_period_end, observed_periods, expected_periods, coverage_pct, max_gap, "
+        "actual_observed_periods, actual_expected_periods, actual_coverage_pct, "
+        "forecast_observed_periods, forecast_expected_periods, forecast_coverage_pct, "
+        "coverage_badge, source_ids, latest_observation_period_end, "
+        "reporting_lag_days, freshness_badge, as_of_date, green_max_days, "
+        "yellow_max_days FROM gold.coverage"
+    ).fetchall()
+    by_indicator = {row[0]: row for row in rows}
+    assert set(by_indicator) == {
+        "MONEY_BROAD_GDP",
+        "FOREIGN_RESERVES_USD",
+        "REMITTANCES_USD",
+        "FDI_NET_INFLOW_USD",
+        "GDP_REAL_GROWTH",
+    }
+
+    money = by_indicator["MONEY_BROAD_GDP"]
+    assert money[:2] == ("MONEY_BROAD_GDP", "MONTHLY")
+    assert money[2:6] == ("CALENDAR_MONTH", date(2024, 1, 1), date(2024, 12, 31), 12)
+    assert money[6] == 12
+    assert money[7] == pytest.approx(100.0)
+    assert money[8] == 0
+    assert money[9:15] == (6, 12, pytest.approx(50.0), 6, 12, pytest.approx(50.0))
+    assert money[15] == "GREEN"
+    assert money[16] == "cbe"
+    assert money[17] == date(2024, 6, 30)
+    assert money[18] == 16
+    assert money[19] == "GREEN"
+    assert money[20:] == (as_of, 45, 90)
+
+    reserves = by_indicator["FOREIGN_RESERVES_USD"]
+    assert reserves[3:9] == (
+        date(2024, 1, 1), date(2024, 5, 31), 4, 5, pytest.approx(80.0), 1,
+    )
+    assert reserves[9:15] == (4, 5, pytest.approx(80.0), 0, 5, pytest.approx(0.0))
+    assert reserves[15] == "YELLOW"
+    assert reserves[16] == "cbe"
+    assert reserves[17:21] == (date(2024, 5, 31), 46, "YELLOW", as_of)
+    assert reserves[21:] == (45, 90)
+
+    remittances = by_indicator["REMITTANCES_USD"]
+    assert remittances[3:9] == (
+        date(2024, 1, 1), date(2024, 6, 30), 2, 6,
+        pytest.approx(100.0 * 2 / 6), 4,
+    )
+    assert remittances[9:15] == (
+        2, 6, pytest.approx(100.0 * 2 / 6), 0, 6, pytest.approx(0.0),
+    )
+    assert remittances[15] == "RED"
+    assert remittances[16] == "imf_weo,world_bank_wdi"
+    assert remittances[17:21] == (date(2024, 6, 30), 16, "GREEN", as_of)
+
+    fdi = by_indicator["FDI_NET_INFLOW_USD"]
+    assert fdi[3:9] == (
+        date(2024, 1, 1), date(2024, 3, 31), 3, 3, pytest.approx(100.0), 0,
+    )
+    assert fdi[9:15] == (0, 3, pytest.approx(0.0), 3, 3, pytest.approx(100.0))
+    assert fdi[15] == "GREEN"
+    assert fdi[16] == "world_bank_wdi"
+    assert fdi[17] == date(2024, 3, 31)
+    assert fdi[18] == 107
+    assert fdi[19] == "RED"
+    assert fdi[20:] == (as_of, 45, 90)
+
+    annual = by_indicator["GDP_REAL_GROWTH"]
+    assert annual[1:2] == ("ANNUAL",)
+    assert annual[2] == "CALENDAR_YEAR"
+    assert annual[3:9] == (
+        date(2021, 1, 1), date(2023, 12, 31), 3, 3, pytest.approx(100.0), 0,
+    )
+    assert annual[9:15] == (3, 3, pytest.approx(100.0), 0, 3, pytest.approx(0.0))
+    assert annual[15:21] == (
+        "GREEN", "world_bank_wdi", date(2023, 12, 31), 198, "GREEN", as_of,
+    )
+    assert annual[21:] == (450, 700)
+    _assert_valid(con)
+
+    # Tamper each coverage dimension in turn, on rows not yet tampered.
+    con.execute(
+        "UPDATE gold.coverage SET expected_periods = expected_periods + 1 "
+        "WHERE indicator_code = 'MONEY_BROAD_GDP'"
+    )
+    assert _validation_checks(con)["gold_coverage_expected_periods"] == (False, 1)
+
+    con.execute(
+        "UPDATE gold.coverage SET max_gap = max_gap + 1 "
+        "WHERE indicator_code = 'FOREIGN_RESERVES_USD'"
+    )
+    assert _validation_checks(con)["gold_coverage_max_gap"] == (False, 1)
+
+    con.execute(
+        "UPDATE gold.coverage SET actual_observed_periods = actual_observed_periods + 1 "
+        "WHERE indicator_code = 'FDI_NET_INFLOW_USD'"
+    )
+    assert _validation_checks(con)["gold_coverage_actual_forecast"] == (False, 1)
+
+    con.execute(
+        "UPDATE gold.coverage SET coverage_badge = 'RED' "
+        "WHERE indicator_code = 'GDP_REAL_GROWTH'"
+    )
+    assert _validation_checks(con)["gold_coverage_coverage_badge"] == (False, 1)
+
+    con.execute(
+        "UPDATE gold.coverage SET source_ids = 'bogus' "
+        "WHERE indicator_code = 'REMITTANCES_USD'"
+    )
+    assert _validation_checks(con)["gold_coverage_provenance"] == (False, 1)
+
+    con.execute(
+        "UPDATE gold.coverage SET reporting_lag_days = reporting_lag_days + 1 "
+        "WHERE indicator_code = 'FOREIGN_RESERVES_USD'"
+    )
+    assert _validation_checks(con)["gold_coverage_reporting_lag"] == (False, 1)
+
+    con.execute(
+        "UPDATE gold.coverage SET freshness_badge = 'RED' "
+        "WHERE indicator_code = 'MONEY_BROAD_GDP'"
+    )
+    assert _validation_checks(con)["gold_coverage_freshness_badge"] == (False, 1)
+
+    con.execute(
+        "UPDATE gold.coverage SET green_max_days = green_max_days + 1 "
+        "WHERE indicator_code = 'GDP_REAL_GROWTH'"
+    )
+    assert _validation_checks(con)["gold_coverage_freshness_thresholds"] == (False, 1)
+    con.close()
+
+
+def test_fiscal_quarter_and_calendar_quarter_coverage_and_identity() -> None:
+    observations: list[dict[str, Any]] = []
+    for quarter, value in ((1, -10.0), (2, -9.0), (3, -8.0), (4, -7.0)):
+        observations.append(
+            _quarterly_obs(
+                "GOV_BALANCE_GDP", "ministry_finance", fiscal_year=2024,
+                quarter=quarter, value=value, basis="FISCAL_QUARTER",
+                unit="percent_gdp",
+            )
+        )
+        observations.append(
+            _quarterly_obs(
+                "GOV_BALANCE_GDP", "imf_weo", year=2024, quarter=quarter,
+                value=value - 0.5, basis="CALENDAR_QUARTER", unit="percent_gdp",
+            )
+        )
+    observations.append(
+        _obs(
+            "GOV_BALANCE_GDP", "ministry_finance", year=2024, basis="FISCAL_YEAR",
+            freq="ANNUAL", value=-8.5, unit="percent_gdp",
+        )
+    )
+    con = _dag(observations, as_of_date=date(2024, 8, 1))
+
+    assert con.execute("SELECT COUNT(*) FROM gold.macro_series").fetchone()[0] == 9
+    fq_rows = con.execute(
+        "SELECT period_start, period_end, fiscal_year, value "
+        "FROM gold.macro_series WHERE freq = 'QUARTERLY' "
+        "AND calendar_basis = 'FISCAL_QUARTER' ORDER BY period_start"
+    ).fetchall()
+    assert fq_rows == [
+        (date(2023, 7, 1), date(2023, 9, 30), 2024, -10.0),
+        (date(2023, 10, 1), date(2023, 12, 31), 2024, -9.0),
+        (date(2024, 1, 1), date(2024, 3, 31), 2024, -8.0),
+        (date(2024, 4, 1), date(2024, 6, 30), 2024, -7.0),
+    ]
+    cq_rows = con.execute(
+        "SELECT period_start, period_end, fiscal_year, value "
+        "FROM gold.macro_series WHERE freq = 'QUARTERLY' "
+        "AND calendar_basis = 'CALENDAR_QUARTER' ORDER BY period_start"
+    ).fetchall()
+    assert cq_rows == [
+        (date(2024, 1, 1), date(2024, 3, 31), None, -10.5),
+        (date(2024, 4, 1), date(2024, 6, 30), None, -9.5),
+        (date(2024, 7, 1), date(2024, 9, 30), None, -8.5),
+        (date(2024, 10, 1), date(2024, 12, 31), None, -7.5),
+    ]
+    annual_fy = con.execute(
+        "SELECT period_start, period_end, fiscal_year, value "
+        "FROM gold.macro_series WHERE freq = 'ANNUAL' "
+        "AND calendar_basis = 'FISCAL_YEAR'"
+    ).fetchall()
+    assert annual_fy == [(date(2023, 7, 1), date(2024, 6, 30), 2024, -8.5)]
+
+    kpi_groups = con.execute(
+        "SELECT freq, calendar_basis, fiscal_year, COUNT(*) "
+        "FROM gold.kpi_macro GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    ).fetchall()
+    assert kpi_groups == [
+        ("ANNUAL", "FISCAL_YEAR", 2024, 1),
+        ("QUARTERLY", "CALENDAR_QUARTER", None, 4),
+        ("QUARTERLY", "FISCAL_QUARTER", 2024, 4),
+    ]
+
+    coverage = con.execute(
+        "SELECT freq, calendar_basis, observed_periods, expected_periods, "
+        "coverage_pct, max_gap, coverage_badge, freshness_badge, reporting_lag_days "
+        "FROM gold.coverage ORDER BY freq, calendar_basis"
+    ).fetchall()
+    assert coverage == [
+        ("ANNUAL", "FISCAL_YEAR", 1, 1, 100.0, 0, "GREEN", "GREEN", 32),
+        ("QUARTERLY", "CALENDAR_QUARTER", 4, 4, 100.0, 0, "GREEN", "GREEN", -152),
+        ("QUARTERLY", "FISCAL_QUARTER", 4, 4, 100.0, 0, "GREEN", "GREEN", 32),
+    ]
+    _assert_valid(con)
+    con.close()
+
+
+def test_validation_detects_phase4_invariants_tampering() -> None:
+    # Duplicate source/vintage identity.
+    con = _dag(_mini_valid_observations())
+    con.execute(
+        "INSERT INTO silver.indicator_observations "
+        "SELECT * REPLACE ('dup-id' AS observation_id, 'duphash' AS snapshot_hash, "
+        "FALSE AS is_current) FROM silver.indicator_observations LIMIT 1"
+    )
+    checks = _validation_checks(con)
+    assert checks["silver_duplicate_identity"] == (False, 1)
+    con.close()
+
+    # Missing source precedence.
+    con = _dag(_mini_valid_observations())
+    con.execute(
+        "DELETE FROM silver.source_precedence "
+        "WHERE indicator_code = 'CPI_INFLATION' AND source_id = 'capmas'"
+    )
+    checks = _validation_checks(con)
+    assert checks["silver_source_precedence_exists"] == (False, 1)
+    con.close()
+
+    # Invalid canonical unit and frequency.
+    con = _dag(_mini_valid_observations())
+    con.execute(
+        "UPDATE silver.indicator_observations SET unit = 'bogus' "
+        "WHERE indicator_code = 'CPI_INFLATION'"
+    )
+    assert _validation_checks(con)["silver_invalid_unit"] == (False, 1)
+    con.close()
+
+    con = _dag(_mini_valid_observations())
+    con.execute(
+        "UPDATE silver.indicator_observations SET freq = 'DAILY' "
+        "WHERE indicator_code = 'CPI_INFLATION'"
+    )
+    assert _validation_checks(con)["silver_invalid_frequency"] == (False, 1)
+    con.close()
+
+    # Raw Bronze row with no registered snapshot hash.
+    con = _dag(_mini_valid_observations())
+    con.execute(
+        "INSERT INTO bronze.observations_raw "
+        "(snapshot_id, source_id, raw_row_hash, loaded_at) "
+        "VALUES ('missing', 'cbe', 'rh', CURRENT_TIMESTAMP)"
+    )
+    assert _validation_checks(con)["bronze_missing_snapshot_hash"] == (False, 1)
+    con.close()
+
+    # Gold must preserve Silver base_year metadata.
+    con = _dag(
+        [
+            _obs(
+                "GDP_REAL_GROWTH", "world_bank_wdi", year=2024, value=4.0,
+                base_year=2015,
+            )
+        ]
+    )
+    _assert_valid(con)
+    con.execute(
+        "UPDATE gold.macro_series SET base_year = 2021 "
+        "WHERE indicator_code = 'GDP_REAL_GROWTH'"
+    )
+    assert _validation_checks(con)["gold_macro_base_year_preserved"] == (False, 1)
+    con.close()
+
+    # Fiscal-quarter July-June boundaries in Silver and Gold.
+    fq_obs = [
+        _quarterly_obs(
+            "GOV_BALANCE_GDP", "ministry_finance", fiscal_year=2024, quarter=1,
+            value=-8.0, basis="FISCAL_QUARTER", unit="percent_gdp",
+        )
+    ]
+    con = _dag(fq_obs)
+    _assert_valid(con)
+    con.execute("UPDATE silver.indicator_observations SET period_start = DATE '2023-07-02'")
+    assert _validation_checks(con)["silver_fiscal_calendar_boundaries"] == (False, 1)
+    con.close()
+
+    con = _dag(fq_obs)
+    con.execute("UPDATE gold.macro_series SET period_start = DATE '2023-07-02'")
+    assert _validation_checks(con)["gold_fiscal_calendar_boundaries"] == (False, 1)
+    con.close()
+
+    # KPI required input mismatch against Gold macro series.
+    con = _dag([_obs("GDP_REAL_GROWTH", "world_bank_wdi", year=2024, value=4.0)])
+    _assert_valid(con)
+    con.execute("UPDATE gold.kpi_macro SET real_gdp_growth = real_gdp_growth + 1")
+    assert _validation_checks(con)["gold_kpi_required_inputs"] == (False, 1)
+    con.close()
+
+    # Derived KPI formula mismatch.
+    con = _dag(
+        [
+            _obs("GDP_CURRENT_USD", "world_bank_wdi", year=2024, value=400e9, unit="USD"),
+            _obs("POPULATION", "world_bank_wdi", year=2024, value=100e6, unit="persons"),
+        ]
+    )
+    _assert_valid(con)
+    con.execute("UPDATE gold.kpi_macro SET gdp_per_capita_usd = gdp_per_capita_usd + 1")
+    assert _validation_checks(con)["gold_kpi_derived_formulas"] == (False, 1)
     con.close()

@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import os
+from datetime import date
+from itertools import pairwise
 
 import pytest
 
 from egypt_macro.config import (
+    FX_REGIME_LABELS,
     ConfigError,
+    FreshnessBand,
+    FreshnessSettings,
+    FxRegime,
+    RevisionThresholds,
     find_project_root,
     get_env,
     get_paths,
@@ -16,6 +23,7 @@ from egypt_macro.config import (
     load_yaml,
     redact_secret,
 )
+from egypt_macro.periods import Frequency
 
 
 def test_project_root_and_paths_exist() -> None:
@@ -36,6 +44,9 @@ def test_project_root_and_paths_exist() -> None:
         paths.gold_kpi_macro,
         paths.gold_coverage,
         paths.gold_revisions,
+        paths.gold_rebase_events,
+        paths.gold_source_conflicts,
+        paths.gold_fx_regimes,
         paths.warehouse_staging,
         paths.warehouse_published,
         paths.metadata_ingestion_runs,
@@ -163,3 +174,254 @@ def test_get_env_and_redact_secret(monkeypatch) -> None:
     assert redact_secret("") == ""
     assert redact_secret("super-secret") == "***"
     assert "super-secret" not in redact_secret("super-secret")
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 configuration: freshness, revision thresholds, FX regimes
+# ---------------------------------------------------------------------------
+
+
+def test_load_app_config_phase4_defaults() -> None:
+    config = load_app_config()
+
+    assert config.freshness.monthly == FreshnessBand(45, 90)
+    assert config.freshness.quarterly == FreshnessBand(120, 210)
+    assert config.freshness.annual == FreshnessBand(450, 700)
+    assert config.revision_thresholds == RevisionThresholds(0.01, 0.05, 0.10)
+
+    regimes = config.fx_regimes
+    assert len(regimes) == 15
+    assert all(regime.label in FX_REGIME_LABELS for regime in regimes)
+    assert regimes == tuple(sorted(regimes, key=lambda r: (r.start_date, r.regime_id)))
+    assert regimes[0].regime_id == "EG_FX_1960_1971"
+    assert regimes[0].start_date == date(1960, 1, 1)
+    assert regimes[0].label == "FIXED_OR_PEGGED"
+    assert regimes[-1].regime_id == "EG_FX_2024_PRESENT"
+    assert regimes[-1].start_date == date(2024, 3, 7)
+    assert regimes[-1].end_date is None
+    assert regimes[-1].label == "FLOAT"
+    for previous, current in pairwise(regimes):
+        assert previous.end_date is not None
+        assert current.start_date > previous.end_date, (
+            f"{previous.regime_id} overlaps {current.regime_id}"
+        )
+    assert all(regime.description for regime in regimes)
+
+
+def test_freshness_settings_and_band_validation() -> None:
+    settings = FreshnessSettings()
+    assert settings.for_frequency(Frequency.MONTHLY) == FreshnessBand(45, 90)
+    assert settings.for_frequency("quarterly") == FreshnessBand(120, 210)
+    assert settings.for_frequency(Frequency.ANNUAL.value) == FreshnessBand(450, 700)
+    assert settings.for_frequency("WEEKLY") is None
+    assert settings.for_frequency(None) is None
+
+    # Boundary equality is allowed; negative days and inverted bands are not.
+    assert FreshnessBand(0, 0) == FreshnessBand(0, 0)
+    assert FreshnessBand(45, 45).green_max_days == 45
+    with pytest.raises(ConfigError, match=">= 0"):
+        FreshnessBand(-1, 10)
+    with pytest.raises(ConfigError, match=">= 0"):
+        FreshnessBand(10, -1)
+    with pytest.raises(ConfigError, match="green_max_days must be <= yellow_max_days"):
+        FreshnessBand(91, 90)
+
+
+def test_revision_thresholds_validation() -> None:
+    thresholds = RevisionThresholds()
+    assert (thresholds.minor_relative, thresholds.material_relative, thresholds.major_relative) == (
+        0.01,
+        0.05,
+        0.10,
+    )
+    assert RevisionThresholds(0.0, 0.0, 0.0).major_relative == 0.0
+    assert RevisionThresholds(0.02, 0.02, 0.02).material_relative == 0.02
+
+    with pytest.raises(ConfigError, match=">= 0"):
+        RevisionThresholds(-0.01, 0.05, 0.10)
+    with pytest.raises(ConfigError, match="ordered"):
+        RevisionThresholds(0.10, 0.05, 0.20)
+    with pytest.raises(ConfigError, match="ordered"):
+        RevisionThresholds(0.01, 0.20, 0.10)
+    with pytest.raises(ConfigError, match="must be numbers"):
+        RevisionThresholds(True, 0.05, 0.10)  # type: ignore[arg-type]
+    with pytest.raises(ConfigError, match="must be numbers"):
+        RevisionThresholds("0.01", 0.05, 0.10)  # type: ignore[arg-type]
+
+
+def test_fx_regime_value_object_validation() -> None:
+    regime = FxRegime(
+        regime_id="R1",
+        start_date=date(2024, 1, 1),
+        end_date=None,
+        label="FLOAT",
+        description="Open-ended float",
+    )
+    assert regime.end_date is None
+    assert regime.label in FX_REGIME_LABELS
+    single_day = FxRegime("R2", date(2024, 1, 1), date(2024, 1, 1), "UNKNOWN")
+    assert single_day.end_date == single_day.start_date
+
+    with pytest.raises(ConfigError, match="invalid label"):
+        FxRegime("R3", date(2024, 1, 1), None, "BOGUS")
+    with pytest.raises(ConfigError, match="precedes"):
+        FxRegime("R4", date(2024, 2, 1), date(2024, 1, 31), "FLOAT")
+
+
+def test_load_app_config_parses_partial_phase4_yaml(tmp_path) -> None:
+    partial = tmp_path / "partial.yaml"
+    partial.write_text(
+        "\n".join(
+            [
+                "freshness:",
+                "  monthly:",
+                "    green_max_days: 10",
+                "    yellow_max_days: 20",
+                "revision_thresholds:",
+                "  minor_relative: 0.005",
+                "  material_relative: 0.02",
+                "  major_relative: 0.2",
+                "fx_regimes:",
+                "  - regime_id: B",
+                "    start_date: 2001-01-01",
+                "    end_date: null",
+                "    label: MANAGED_FLOAT",
+                "  - regime_id: A",
+                "    start_date: 2000-01-01",
+                "    end_date: 2000-12-31",
+                "    label: FIXED_OR_PEGGED",
+                "    description: test",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    config = load_app_config(partial)
+    # Unspecified frequencies keep their defaults.
+    assert config.freshness.monthly == FreshnessBand(10, 20)
+    assert config.freshness.quarterly == FreshnessBand(120, 210)
+    assert config.freshness.annual == FreshnessBand(450, 700)
+    assert config.revision_thresholds == RevisionThresholds(0.005, 0.02, 0.2)
+    # Regimes are sorted by start date regardless of YAML order.
+    assert [regime.regime_id for regime in config.fx_regimes] == ["A", "B"]
+    assert config.fx_regimes[0].end_date == date(2000, 12, 31)
+    assert config.fx_regimes[1].end_date is None
+    assert config.fx_regimes[1].description is None
+
+
+def test_load_app_config_rejects_invalid_freshness_and_revision_yaml(tmp_path) -> None:
+    inverted_freshness = tmp_path / "bad_freshness.yaml"
+    inverted_freshness.write_text(
+        "freshness:\n  monthly:\n    green_max_days: 100\n    yellow_max_days: 50\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="green_max_days must be <= yellow_max_days"):
+        load_app_config(inverted_freshness)
+
+    negative_freshness = tmp_path / "negative_freshness.yaml"
+    negative_freshness.write_text(
+        "freshness:\n  quarterly:\n    green_max_days: -1\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=">= 0"):
+        load_app_config(negative_freshness)
+
+    bad_freshness_type = tmp_path / "bad_freshness_type.yaml"
+    bad_freshness_type.write_text("freshness: []\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="freshness must be a mapping"):
+        load_app_config(bad_freshness_type)
+
+    unordered_revisions = tmp_path / "bad_revisions.yaml"
+    unordered_revisions.write_text(
+        "revision_thresholds:\n  minor_relative: 0.10\n  material_relative: 0.05\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="ordered"):
+        load_app_config(unordered_revisions)
+
+    negative_revisions = tmp_path / "negative_revisions.yaml"
+    negative_revisions.write_text(
+        "revision_thresholds:\n  major_relative: -0.1\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=">= 0"):
+        load_app_config(negative_revisions)
+
+
+def test_load_app_config_rejects_invalid_fx_regimes(tmp_path) -> None:
+    def load(body: str):
+        path = tmp_path / "fx.yaml"
+        path.write_text(body, encoding="utf-8")
+        return load_app_config(path)
+
+    with pytest.raises(ConfigError, match="must be a list"):
+        load("fx_regimes: not-a-list\n")
+    with pytest.raises(ConfigError, match="must be a mapping"):
+        load("fx_regimes:\n  - just-a-string\n")
+    with pytest.raises(ConfigError, match="invalid label"):
+        load(
+            "fx_regimes:\n"
+            "  - regime_id: A\n"
+            "    start_date: 2000-01-01\n"
+            "    label: BOGUS\n"
+        )
+    with pytest.raises(ConfigError, match="must be a non-empty string"):
+        load(
+            "fx_regimes:\n"
+            "  - regime_id: A\n"
+            "    start_date: 2000-01-01\n"
+        )
+    with pytest.raises(ConfigError, match="ISO date"):
+        load(
+            "fx_regimes:\n"
+            "  - regime_id: A\n"
+            "    start_date: 01/01/2000\n"
+            "    label: FLOAT\n"
+        )
+    with pytest.raises(ConfigError, match="precedes"):
+        load(
+            "fx_regimes:\n"
+            "  - regime_id: A\n"
+            "    start_date: 2000-02-01\n"
+            "    end_date: 2000-01-01\n"
+            "    label: FLOAT\n"
+        )
+    with pytest.raises(ConfigError, match="duplicate regime_id"):
+        load(
+            "fx_regimes:\n"
+            "  - regime_id: A\n"
+            "    start_date: 2000-01-01\n"
+            "    end_date: 2000-12-31\n"
+            "    label: FLOAT\n"
+            "  - regime_id: A\n"
+            "    start_date: 2001-01-01\n"
+            "    label: FLOAT\n"
+        )
+    with pytest.raises(ConfigError, match="overlap"):
+        load(
+            "fx_regimes:\n"
+            "  - regime_id: A\n"
+            "    start_date: 2000-01-01\n"
+            "    end_date: 2000-12-31\n"
+            "    label: FLOAT\n"
+            "  - regime_id: B\n"
+            "    start_date: 2000-12-31\n"
+            "    label: FLOAT\n"
+        )
+    with pytest.raises(ConfigError, match="has no end_date but is followed"):
+        load(
+            "fx_regimes:\n"
+            "  - regime_id: A\n"
+            "    start_date: 2000-01-01\n"
+            "    label: FLOAT\n"
+            "  - regime_id: B\n"
+            "    start_date: 2001-01-01\n"
+            "    label: FLOAT\n"
+        )
+    # A blank end_date string is treated as open-ended.
+    parsed = load(
+        "fx_regimes:\n"
+        "  - regime_id: A\n"
+        "    start_date: 2000-01-01\n"
+        "    end_date: ''\n"
+        "    label: FLOAT\n"
+    )
+    assert parsed.fx_regimes[0].end_date is None

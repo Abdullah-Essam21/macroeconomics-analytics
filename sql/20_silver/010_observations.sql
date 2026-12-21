@@ -1,4 +1,4 @@
--- Silver canonical observations (spec §3.2).  Rows are loaded from normalized
+-- Silver canonical observations (spec A3.2).  Rows are loaded from normalized
 -- adapter candidates between this script and 020_current_views.sql, which
 -- resolves the source-local is_current flag.
 CREATE SCHEMA IF NOT EXISTS silver;
@@ -32,5 +32,9 @@ CREATE TABLE IF NOT EXISTS silver.indicator_observations (
 
     missingness_code VARCHAR,
     source_quality VARCHAR,
-    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    -- Phase 4 provenance/rebasing metadata (nullable when unavailable).
+    source_column_name VARCHAR,
+    base_year INTEGER
 );

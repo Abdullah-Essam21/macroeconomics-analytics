@@ -3,7 +3,7 @@
 #
 # Source definitions live in config/sources.yaml (Phase 2).
 # Indicator definitions live in config/indicators/*.yaml (Phase 2).
-# Freshness thresholds live with the coverage configuration (Phase 4).
+# Freshness thresholds, revision thresholds and FX regimes live here (Phase 4).
 # ---------------------------------------------------------------------------
 
 platform:
@@ -39,3 +39,101 @@ derived:
     nominal_indicator: NOMINAL_INTEREST_RATE
     inflation_indicator: CPI_INFLATION
     formula: nominal_minus_inflation
+
+# Reporting-lag freshness thresholds in days (spec §4.4).
+freshness:
+  monthly:
+    green_max_days: 45
+    yellow_max_days: 90
+  quarterly:
+    green_max_days: 120
+    yellow_max_days: 210
+  annual:
+    green_max_days: 450
+    yellow_max_days: 700
+
+# Relative revision thresholds used to classify revisions (spec §4.5).
+revision_thresholds:
+  minor_relative: 0.01
+  material_relative: 0.05
+  major_relative: 0.10
+
+# Analytical FX regime annotations (spec §4.7).  These are annotations, not a
+# complete characterization of monetary/exchange-rate policy.  Segments are
+# half-open in spirit and non-overlapping; an open end_date means "to present".
+fx_regimes:
+  - regime_id: EG_FX_1960_1971
+    start_date: 1960-01-01
+    end_date: 1971-08-31
+    label: FIXED_OR_PEGGED
+    description: Sterling/US dollar peg era.
+  - regime_id: EG_FX_1971_1973
+    start_date: 1971-09-01
+    end_date: 1973-01-31
+    label: FIXED_OR_PEGGED
+    description: Dollar peg following the collapse of the Bretton Woods system.
+  - regime_id: EG_FX_1973_1979
+    start_date: 1973-02-01
+    end_date: 1979-01-31
+    label: FIXED_OR_PEGGED
+    description: Managed peg with periodic adjustments.
+  - regime_id: EG_FX_1979_1987
+    start_date: 1979-02-01
+    end_date: 1987-05-31
+    label: MULTIPLE_RATE_PERIOD
+    description: Proliferation of parallel and multiple exchange-rate windows.
+  - regime_id: EG_FX_1987_1991
+    start_date: 1987-06-01
+    end_date: 1991-09-30
+    label: MULTIPLE_RATE_PERIOD
+    description: Exchange-rate unification process with multiple rates.
+  - regime_id: EG_FX_1991_1999
+    start_date: 1991-10-01
+    end_date: 1999-12-31
+    label: FIXED_OR_PEGGED
+    description: Pegged/managed exchange rate after unification.
+  - regime_id: EG_FX_2000_2003
+    start_date: 2000-01-01
+    end_date: 2003-01-28
+    label: FIXED_OR_PEGGED
+    description: De facto peg with widening band.
+  - regime_id: EG_FX_2003_2011
+    start_date: 2003-01-29
+    end_date: 2011-01-31
+    label: MANAGED_FLOAT
+    description: Managed float with gradual depreciation.
+  - regime_id: EG_FX_2011_2011
+    start_date: 2011-02-01
+    end_date: 2011-12-31
+    label: UNKNOWN
+    description: Transitional period after 2011 with limited FX data clarity.
+  - regime_id: EG_FX_2012_2016
+    start_date: 2012-01-01
+    end_date: 2016-11-02
+    label: MANAGED_FLOAT
+    description: Managed float with rationing and periodic devaluations.
+  - regime_id: EG_FX_2016_2017
+    start_date: 2016-11-03
+    end_date: 2017-12-31
+    label: FLOAT
+    description: Float following the November 2016 liberalization.
+  - regime_id: EG_FX_2018_2022
+    start_date: 2018-01-01
+    end_date: 2022-03-20
+    label: MANAGED_FLOAT
+    description: Managed float with episodic intervention.
+  - regime_id: EG_FX_2022_2023
+    start_date: 2022-03-21
+    end_date: 2023-01-04
+    label: DEVALUATION_PERIOD
+    description: Successive devaluations amid external pressure.
+  - regime_id: EG_FX_2023_2024
+    start_date: 2023-01-05
+    end_date: 2024-03-06
+    label: MANAGED_FLOAT
+    description: Managed float with parallel-market premium.
+  - regime_id: EG_FX_2024_PRESENT
+    start_date: 2024-03-07
+    end_date: null
+    label: FLOAT
+    description: Float after the March 2024 exchange-rate liberalization.

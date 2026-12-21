@@ -10,9 +10,11 @@ that is never committed).  Nothing in this module writes secrets or logs them.
 
 from __future__ import annotations
 
+import itertools
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -22,14 +24,19 @@ import yaml
 from egypt_macro.periods import FISCAL_YEAR_START_MONTH
 
 __all__ = [
+    "FX_REGIME_LABELS",
     "AppConfig",
     "ConfigError",
     "DerivedSettings",
+    "FreshnessBand",
+    "FreshnessSettings",
+    "FxRegime",
     "HttpSettings",
     "Paths",
     "PlatformSettings",
     "PublishingSettings",
     "RealInterestRateSettings",
+    "RevisionThresholds",
     "get_env",
     "get_paths",
     "load_app_config",
@@ -37,6 +44,17 @@ __all__ = [
     "load_yaml",
     "redact_secret",
 ]
+
+FX_REGIME_LABELS: frozenset[str] = frozenset(
+    {
+        "MANAGED_FLOAT",
+        "FIXED_OR_PEGGED",
+        "DEVALUATION_PERIOD",
+        "FLOAT",
+        "MULTIPLE_RATE_PERIOD",
+        "UNKNOWN",
+    }
+)
 
 
 class ConfigError(RuntimeError):
@@ -150,6 +168,18 @@ class Paths:
     @property
     def gold_revisions(self) -> Path:
         return self.gold / "revisions"
+
+    @property
+    def gold_rebase_events(self) -> Path:
+        return self.gold / "rebase_events"
+
+    @property
+    def gold_source_conflicts(self) -> Path:
+        return self.gold / "source_conflicts"
+
+    @property
+    def gold_fx_regimes(self) -> Path:
+        return self.gold / "fx_regimes"
 
     @property
     def gold_relationship_correlations(self) -> Path:
@@ -375,11 +405,230 @@ class DerivedSettings:
 
 
 @dataclass(frozen=True)
+class FreshnessBand:
+    """Green/yellow freshness thresholds in days for one frequency."""
+
+    green_max_days: int = 45
+    yellow_max_days: int = 90
+
+    def __post_init__(self) -> None:
+        if self.green_max_days < 0 or self.yellow_max_days < 0:
+            raise ConfigError("freshness threshold days must be >= 0")
+        if self.green_max_days > self.yellow_max_days:
+            raise ConfigError(
+                "freshness green_max_days must be <= yellow_max_days "
+                f"(got {self.green_max_days} > {self.yellow_max_days})"
+            )
+
+
+@dataclass(frozen=True)
+class FreshnessSettings:
+    """Freshness thresholds per canonical frequency (spec §4.4)."""
+
+    monthly: FreshnessBand = FreshnessBand(45, 90)
+    quarterly: FreshnessBand = FreshnessBand(120, 210)
+    annual: FreshnessBand = FreshnessBand(450, 700)
+
+    def for_frequency(self, frequency: Any) -> FreshnessBand | None:
+        key = str(getattr(frequency, "value", frequency)).strip().lower()
+        if key == "monthly":
+            return self.monthly
+        if key == "quarterly":
+            return self.quarterly
+        if key == "annual":
+            return self.annual
+        return None
+
+
+@dataclass(frozen=True)
+class RevisionThresholds:
+    """Relative thresholds used to classify revisions (spec §4.5)."""
+
+    minor_relative: float = 0.01
+    material_relative: float = 0.05
+    major_relative: float = 0.10
+
+    def __post_init__(self) -> None:
+        values = (self.minor_relative, self.material_relative, self.major_relative)
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in values):
+            raise ConfigError("revision thresholds must be numbers")
+        if any(value < 0 for value in values):
+            raise ConfigError("revision thresholds must be >= 0")
+        if not (self.minor_relative <= self.material_relative <= self.major_relative):
+            raise ConfigError(
+                "revision thresholds must be ordered: minor_relative <= "
+                "material_relative <= major_relative"
+            )
+
+
+@dataclass(frozen=True)
+class FxRegime:
+    """One analytical FX regime annotation segment (spec §4.7)."""
+
+    regime_id: str
+    start_date: date
+    end_date: date | None
+    label: str
+    description: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.label not in FX_REGIME_LABELS:
+            raise ConfigError(
+                f"fx regime {self.regime_id!r}: invalid label {self.label!r}; expected one of: "
+                + ", ".join(sorted(FX_REGIME_LABELS))
+            )
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ConfigError(
+                f"fx regime {self.regime_id!r}: end_date {self.end_date} precedes "
+                f"start_date {self.start_date}"
+            )
+
+
+@dataclass(frozen=True)
 class AppConfig:
     platform: PlatformSettings
     http: HttpSettings
     publishing: PublishingSettings
     derived: DerivedSettings = DerivedSettings()
+    freshness: FreshnessSettings = FreshnessSettings()
+    revision_thresholds: RevisionThresholds = RevisionThresholds()
+    fx_regimes: tuple[FxRegime, ...] = ()
+
+
+def _parse_date(value: Any, *, section: str) -> date:
+    if isinstance(value, date) and not isinstance(value, bool):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{section} must be an ISO date string (YYYY-MM-DD)")
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ConfigError(f"{section} must be an ISO date string (YYYY-MM-DD): {value!r}") from exc
+
+
+def _parse_freshness(raw: Mapping[str, Any]) -> FreshnessSettings:
+    section = "freshness"
+    defaults = FreshnessSettings()
+    bands: dict[str, FreshnessBand] = {}
+    for key, default_band in (
+        ("monthly", defaults.monthly),
+        ("quarterly", defaults.quarterly),
+        ("annual", defaults.annual),
+    ):
+        if key not in raw:
+            bands[key] = default_band
+            continue
+        item = _require_mapping(raw[key], f"{section}.{key}")
+        green = _get_number(
+            item,
+            "green_max_days",
+            kind=int,
+            default=default_band.green_max_days,
+            minimum=0,
+            section=f"{section}.{key}",
+        )
+        yellow = _get_number(
+            item,
+            "yellow_max_days",
+            kind=int,
+            default=default_band.yellow_max_days,
+            minimum=0,
+            section=f"{section}.{key}",
+        )
+        if green > yellow:
+            raise ConfigError(
+                f"{section}.{key}: green_max_days must be <= yellow_max_days "
+                f"(got {green} > {yellow})"
+            )
+        bands[key] = FreshnessBand(green_max_days=green, yellow_max_days=yellow)
+    return FreshnessSettings(**bands)
+
+
+def _parse_revision_thresholds(raw: Mapping[str, Any]) -> RevisionThresholds:
+    section = "revision_thresholds"
+    defaults = RevisionThresholds()
+    return RevisionThresholds(
+        minor_relative=_get_number(
+            raw,
+            "minor_relative",
+            kind=float,
+            default=defaults.minor_relative,
+            minimum=0.0,
+            section=section,
+        ),
+        material_relative=_get_number(
+            raw,
+            "material_relative",
+            kind=float,
+            default=defaults.material_relative,
+            minimum=0.0,
+            section=section,
+        ),
+        major_relative=_get_number(
+            raw,
+            "major_relative",
+            kind=float,
+            default=defaults.major_relative,
+            minimum=0.0,
+            section=section,
+        ),
+    )
+
+
+def _parse_fx_regimes(raw: Any) -> tuple[FxRegime, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ConfigError("fx_regimes must be a list of regime mappings")
+    regimes: list[FxRegime] = []
+    seen_ids: set[str] = set()
+    for index, item in enumerate(raw):
+        ctx = f"fx_regimes[{index}]"
+        if not isinstance(item, Mapping):
+            raise ConfigError(f"{ctx} must be a mapping")
+        regime_id = _get_str(item, "regime_id", default=None, section=ctx)
+        if regime_id in seen_ids:
+            raise ConfigError(f"fx_regimes: duplicate regime_id {regime_id!r}")
+        seen_ids.add(regime_id)
+        label = _get_str(item, "label", default=None, section=ctx)
+        if label not in FX_REGIME_LABELS:
+            raise ConfigError(
+                f"{ctx}: invalid label {label!r}; expected one of: "
+                + ", ".join(sorted(FX_REGIME_LABELS))
+            )
+        start = _parse_date(item.get("start_date"), section=f"{ctx}.start_date")
+        end_raw = item.get("end_date")
+        end = (
+            _parse_date(end_raw, section=f"{ctx}.end_date")
+            if end_raw is not None and not (isinstance(end_raw, str) and not end_raw.strip())
+            else None
+        )
+        description = item.get("description")
+        if description is not None and not isinstance(description, str):
+            raise ConfigError(f"{ctx}.description must be a string or null")
+        regime = FxRegime(
+            regime_id=regime_id,
+            start_date=start,
+            end_date=end,
+            label=label,
+            description=description,
+        )
+        if regime.end_date is not None and regime.end_date < regime.start_date:
+            raise ConfigError(f"{ctx}: end_date must be >= start_date")
+        regimes.append(regime)
+    ordered = sorted(regimes, key=lambda item: (item.start_date, item.regime_id))
+    for previous, current in itertools.pairwise(ordered):
+        if previous.end_date is None:
+            raise ConfigError(
+                f"fx_regimes: {previous.regime_id!r} has no end_date but is followed by "
+                f"{current.regime_id!r}"
+            )
+        if current.start_date <= previous.end_date:
+            raise ConfigError(
+                f"fx_regimes: {previous.regime_id!r} and {current.regime_id!r} overlap "
+                f"({previous.start_date}..{previous.end_date} vs {current.start_date}..)"
+            )
+    return tuple(ordered)
 
 
 def load_app_config(path: str | Path | None = None) -> AppConfig:
@@ -498,9 +747,18 @@ def load_app_config(path: str | Path | None = None) -> AppConfig:
             "(primary definition: nominal interest rate - inflation)"
         )
 
+    freshness = _parse_freshness(_require_mapping(raw.get("freshness", {}), "freshness"))
+    revision_thresholds = _parse_revision_thresholds(
+        _require_mapping(raw.get("revision_thresholds", {}), "revision_thresholds")
+    )
+    fx_regimes = _parse_fx_regimes(raw.get("fx_regimes"))
+
     return AppConfig(
         platform=platform,
         http=http,
         publishing=publishing,
         derived=DerivedSettings(real_interest_rate=real_rate),
+        freshness=freshness,
+        revision_thresholds=revision_thresholds,
+        fx_regimes=fx_regimes,
     )

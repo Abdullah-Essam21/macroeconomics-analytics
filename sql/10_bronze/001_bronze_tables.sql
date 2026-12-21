@@ -1,4 +1,4 @@
--- Bronze schema (spec §3.1): immutable raw snapshots and source-shaped rows.
+-- Bronze schema (spec A3.1): immutable raw snapshots and source-shaped rows.
 CREATE SCHEMA IF NOT EXISTS bronze;
 
 CREATE TABLE IF NOT EXISTS bronze.snapshot_registry (
@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS bronze.observations_raw (
     source_period VARCHAR,
     source_frequency VARCHAR,
     source_value VARCHAR,
+    source_column_name VARCHAR,
     source_unit VARCHAR,
     source_status VARCHAR,
     source_vintage_date DATE,

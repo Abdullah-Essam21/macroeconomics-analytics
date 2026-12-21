@@ -90,6 +90,7 @@ BRONZE_OBSERVATIONS_COLUMNS: list[str] = [
     "source_period",
     "source_frequency",
     "source_value",
+    "source_column_name",
     "source_unit",
     "source_status",
     "source_vintage_date",
@@ -105,6 +106,7 @@ BRONZE_OBSERVATIONS_SCHEMA: dict[str, Any] = {
     "source_period": pl.String,
     "source_frequency": pl.String,
     "source_value": pl.String,
+    "source_column_name": pl.String,
     "source_unit": pl.String,
     "source_status": pl.String,
     "source_vintage_date": pl.Date,
@@ -165,6 +167,7 @@ def _raw_row_frame(
                 "source_period": _as_text(row.get("period_label")),
                 "source_frequency": mapping.source_frequency.value,
                 "source_value": _as_text(row.get("raw_value")),
+                "source_column_name": _as_text(row.get("source_column_name")),
                 "source_unit": mapping.source_unit,
                 "source_status": _as_text(status) if status not in (None, "") else None,
                 "source_vintage_date": vintage_date,
@@ -200,14 +203,25 @@ def _registry_row(
     }
 
 
+def _fill_missing_columns(frame: pl.DataFrame, schema: dict[str, Any]) -> pl.DataFrame:
+    missing = [
+        pl.lit(None, dtype=dtype).alias(name)
+        for name, dtype in schema.items()
+        if name not in frame.columns
+    ]
+    if missing:
+        frame = frame.with_columns(missing)
+    return frame.select(
+        [pl.col(name).cast(dtype, strict=False).alias(name) for name, dtype in schema.items()]
+    )
+
+
 def _concat(existing: pl.DataFrame | None, new: pl.DataFrame, schema: dict[str, Any]) -> pl.DataFrame:
     if existing is None or existing.height == 0:
         return _frame(new.to_dicts(), schema)
-    columns = list(schema)
-    return pl.concat(
-        [existing.select(columns), new.select(columns)],
-        how="vertical_relaxed",
-    )
+    existing_frame = _fill_missing_columns(existing, schema)
+    new_frame = _fill_missing_columns(new, schema)
+    return pl.concat([existing_frame, new_frame], how="vertical")
 
 
 def _missing_fred_credential(source: SourceConfig) -> bool:

@@ -39,10 +39,14 @@ from egypt_macro.io import atomic_replace, atomic_write_json, ensure_dir, read_j
 from egypt_macro.log import get_logger
 from egypt_macro.pipeline.common import dataset_exists, read_optional_dataset
 from egypt_macro.pipeline.transform import (
+    GOLD_CONFLICT_COLUMNS,
     GOLD_COVERAGE_COLUMNS,
+    GOLD_FX_REGIME_COLUMNS,
     GOLD_KPI_COLUMNS,
     GOLD_MACRO_COLUMNS,
+    GOLD_REBASE_COLUMNS,
     GOLD_RELATIONSHIP_COLUMNS,
+    GOLD_REVISION_COLUMNS,
     GOLD_ROLLING_COLUMNS,
 )
 from egypt_macro.pipeline.validate import (
@@ -77,6 +81,10 @@ GOLD_TABLES: tuple[tuple[str, str, list[str]], ...] = (
         "gold_relationship_rolling",
         GOLD_ROLLING_COLUMNS,
     ),
+    ("gold.revisions", "gold_revisions", GOLD_REVISION_COLUMNS),
+    ("gold.rebase_events", "gold_rebase_events", GOLD_REBASE_COLUMNS),
+    ("gold.source_conflicts", "gold_source_conflicts", GOLD_CONFLICT_COLUMNS),
+    ("gold.fx_regimes", "gold_fx_regimes", GOLD_FX_REGIME_COLUMNS),
 )
 
 REQUIRED_GOLD_DATASETS: tuple[str, ...] = ("gold_macro_series", "gold_kpi_macro")
@@ -216,6 +224,7 @@ def _build_staging_database(
     *,
     sources: SourceCatalog,
     indicators: IndicatorCatalog,
+    app: AppConfig,
     frames: Mapping[str, pl.DataFrame],
 ) -> duckdb.DuckDBPyConnection:
     """Create the staging DuckDB from persisted Parquet layers (Bronze/Silver/Gold)."""
@@ -224,7 +233,13 @@ def _build_staging_database(
         candidate.unlink(missing_ok=True)
     con = duckdb.connect(str(staging_path))
     try:
-        load_validation_database(con, paths, sources=sources, indicators=indicators)
+        load_validation_database(
+            con,
+            paths,
+            sources=sources,
+            indicators=indicators,
+            app=app,
+        )
         _verify_staging_invariants(con, frames)
     except BaseException:
         con.close()
@@ -365,6 +380,7 @@ def publish(
         staging_path,
         sources=resolved_sources,
         indicators=resolved_indicators,
+        app=resolved_app,
         frames=frames,
     )
     try:

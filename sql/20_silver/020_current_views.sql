@@ -1,6 +1,6 @@
--- Source-local is_current resolution (spec §3.2) followed by the source-local
--- current view (spec §3.4), the global preferred current view (spec §3.5),
--- and the all-vintage audit view (spec §3.7).
+-- Source-local is_current resolution (spec A3.2) followed by the source-local
+-- current view (spec A3.4), the global preferred current view (spec A3.5),
+-- and the all-vintage audit view (spec A3.7).
 UPDATE silver.indicator_observations
 SET is_current = FALSE;
 
@@ -48,7 +48,9 @@ SELECT
     snapshot_hash,
     ingestion_run_id,
     missingness_code,
-    source_quality
+    source_quality,
+    source_column_name,
+    base_year
 FROM silver.indicator_observations
 WHERE is_current = TRUE;
 
@@ -90,11 +92,16 @@ SELECT
     fiscal_year,
     source_id,
     source_series_code,
+    source_unit,
     value,
     unit,
     is_forecast,
     vintage_date,
     snapshot_hash,
     ingestion_run_id,
-    is_current
+    is_current,
+    missingness_code,
+    source_quality,
+    source_column_name,
+    base_year
 FROM silver.indicator_observations;

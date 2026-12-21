@@ -151,6 +151,33 @@ class FileDropAdapter(SourceAdapter):
         return [list(row) for row in reader]
 
     @staticmethod
+    def _resolve_worksheet(
+        workbook: Any, selector: str | int, spec: FileSpec
+    ) -> Any:
+        if isinstance(selector, int) and not isinstance(selector, bool):
+            try:
+                return workbook.worksheets[selector]
+            except IndexError as exc:
+                raise SourceParseError(
+                    f"Sheet index {selector} out of range in {spec.name}"
+                ) from exc
+        try:
+            return workbook[selector]
+        except KeyError as exc:
+            raise SourceParseError(
+                f"Sheet {selector!r} not found in {spec.name}"
+            ) from exc
+
+    @staticmethod
+    def _is_blank_row(row: Sequence[Any] | None) -> bool:
+        if not row:
+            return True
+        return all(
+            cell is None or (isinstance(cell, str) and not cell.strip())
+            for cell in row
+        )
+
+    @staticmethod
     def _read_xlsx(content: bytes, spec: FileSpec) -> list[list[Any]]:
         try:
             from openpyxl import load_workbook
@@ -165,25 +192,62 @@ class FileDropAdapter(SourceAdapter):
         except Exception as exc:  # openpyxl raises several exception types
             raise SourceParseError(f"Cannot open XLSX workbook {spec.name}: {exc}") from exc
         try:
+            if spec.sheets:
+                sheets: list[list[list[Any]]] = []
+                for selector in spec.sheets:
+                    worksheet = FileDropAdapter._resolve_worksheet(workbook, selector, spec)
+                    sheets.append([list(row) for row in worksheet.iter_rows(values_only=True)])
+                non_blank: list[list[list[Any]]] = [
+                    rows
+                    for rows in sheets
+                    if any(not FileDropAdapter._is_blank_row(row) for row in rows)
+                ]
+                if not non_blank:
+                    raise SourceParseError(
+                        f"Workbook {spec.name} selected sheets are empty"
+                    )
+                combined: list[list[Any]] = []
+                first_header: list[Any] | None = None
+                for rows in non_blank:
+                    if spec.header_row < 0 or spec.header_row >= len(rows):
+                        raise SourceParseError(
+                            f"{spec.name}: header_row {spec.header_row} is outside a sheet "
+                            f"({len(rows)} rows)"
+                        )
+                    header = rows[spec.header_row]
+                    if first_header is None:
+                        first_header = list(header)
+                        # Preserve the header_row offset expected by parse().
+                        width = max(len(first_header), 1)
+                        combined.extend([[] for _ in range(spec.header_row)])
+                        combined.append(first_header)
+                    else:
+                        normalized_existing = [
+                            "" if cell is None else str(cell).strip() for cell in first_header
+                        ]
+                        normalized_current = [
+                            "" if cell is None else str(cell).strip() for cell in header
+                        ]
+                        if normalized_existing[: len(normalized_current)] != normalized_current and normalized_current[: len(normalized_existing)] != normalized_existing:
+                            raise SourceParseError(
+                                f"{spec.name}: selected worksheets have inconsistent headers "
+                                f"({first_header!r} vs {header!r})"
+                            )
+                        _ = width
+                    combined.extend(rows[spec.header_row + 1 :])
+                return combined
             if spec.sheet is None:
                 if not workbook.worksheets:
                     raise SourceParseError(f"Workbook {spec.name} has no worksheets")
-                worksheet = workbook.worksheets[0]
-            elif isinstance(spec.sheet, int):
-                try:
-                    worksheet = workbook.worksheets[spec.sheet]
-                except IndexError as exc:
-                    raise SourceParseError(
-                        f"Sheet index {spec.sheet} out of range in {spec.name}"
-                    ) from exc
+                worksheets = [workbook.worksheets[0]]
             else:
-                try:
-                    worksheet = workbook[spec.sheet]
-                except KeyError as exc:
-                    raise SourceParseError(
-                        f"Sheet {spec.sheet!r} not found in {spec.name}"
-                    ) from exc
-            return [list(row) for row in worksheet.iter_rows(values_only=True)]
+                worksheets = [
+                    FileDropAdapter._resolve_worksheet(workbook, spec.sheet, spec)
+                ]
+            result: list[list[Any]] = []
+            for worksheet in worksheets:
+                result.extend([list(row) for row in worksheet.iter_rows(values_only=True)])
+            return result
         finally:
             workbook.close()
 
@@ -238,6 +302,14 @@ class FileDropAdapter(SourceAdapter):
                 f"available headers: {headers}"
             )
 
+        raw_value_header = (
+            header_cells[value_index] if value_index < len(header_cells) else None
+        )
+        source_column_name: str | None = None
+        if raw_value_header is not None:
+            text_header = str(raw_value_header).replace("\ufeff", "").strip()
+            source_column_name = text_header or None
+
         rows: list[Mapping[str, Any]] = []
         for raw_row in table[spec.header_row + 1 :]:
             if not raw_row or all(
@@ -254,6 +326,7 @@ class FileDropAdapter(SourceAdapter):
                     "series_code": spec.name,
                     "period_label": period_value,
                     "raw_value": value,
+                    "source_column_name": source_column_name,
                     "obs_status": None,
                 }
             )

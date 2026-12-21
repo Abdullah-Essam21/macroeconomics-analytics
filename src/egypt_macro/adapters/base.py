@@ -523,6 +523,8 @@ class NormalizedObservation:
     missingness_code: str = Missingness.OBSERVED.value
     source_quality: str | None = None
     is_current: bool = False
+    source_column_name: str | None = None
+    base_year: int | None = None
 
     @property
     def freq(self) -> Frequency:
@@ -558,6 +560,8 @@ class NormalizedObservation:
             "is_current": self.is_current,
             "missingness_code": self.missingness_code,
             "source_quality": self.source_quality,
+            "source_column_name": self.source_column_name,
+            "base_year": self.base_year,
         }
 
 
@@ -602,6 +606,8 @@ class ObservationFactory:
         missingness: Missingness | str = Missingness.OBSERVED,
         source_quality: str | None = None,
         is_forecast: bool | None = None,
+        source_column_name: str | None = None,
+        base_year: int | None = None,
     ) -> NormalizedObservation:
         code = Missingness.parse(missingness)
         numeric: float | None
@@ -653,6 +659,8 @@ class ObservationFactory:
             ingestion_run_id=self.ingestion_run_id,
             missingness_code=code.value,
             source_quality=source_quality,
+            source_column_name=source_column_name,
+            base_year=base_year if base_year is not None else self.mapping.base_year,
         )
 
 
@@ -710,11 +718,20 @@ def normalize_standard_rows(
         value, missingness = parse_numeric(row.get("raw_value"), **options)
         status = row.get("obs_status")
         source_quality = str(status).strip() if status not in (None, "") else None
+        raw_column = row.get("source_column_name")
+        source_column_name = (
+            str(raw_column).strip()
+            if raw_column is not None and str(raw_column).strip()
+            else None
+        )
+        row_base_year = row.get("base_year")
         observation = factory.create(
             period,
             value,
             missingness=missingness,
             source_quality=source_quality or None,
+            source_column_name=source_column_name,
+            base_year=row_base_year if isinstance(row_base_year, int) else None,
         )
         emit_observation(observations, observation, emit_missing=emit)
     return observations

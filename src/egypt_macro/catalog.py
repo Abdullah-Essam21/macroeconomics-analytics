@@ -405,6 +405,7 @@ class FileSpec:
     unit: str
     enabled: bool = False
     sheet: str | int | None = None
+    sheets: tuple[str | int, ...] = ()
     header_row: int = 0
     encoding: str = "utf-8-sig"
     delimiter: str | None = None
@@ -416,6 +417,7 @@ class FileSpec:
     annual_convention: AnnualConvention = AnnualConvention.SOURCE_DEFINED
     forecast_policy: ForecastPolicy = ForecastPolicy.NONE
     year_label: YearLabel = YearLabel.END_YEAR
+    base_year: int | None = None
     notes: str | None = None
 
     def to_mapping(self) -> SourceMapping:
@@ -429,6 +431,7 @@ class FileSpec:
             forecast_policy=self.forecast_policy,
             annual_convention=self.annual_convention,
             year_label=self.year_label,
+            base_year=self.base_year,
         )
 
 
@@ -501,6 +504,40 @@ def _parse_file_spec(raw: Any, source_id: str, ctx: str) -> FileSpec:
     if sheet is not None and (isinstance(sheet, bool) or not isinstance(sheet, (str, int))):
         raise CatalogError(f"{ctx}: 'sheet' must be a string name or integer index")
 
+    sheets_raw = raw.get("sheets")
+    sheets: tuple[str | int, ...] = ()
+    if sheets_raw is not None:
+        if sheet is not None:
+            raise CatalogError(
+                f"{ctx}: specify either 'sheet' or 'sheets', not both"
+            )
+        if not isinstance(sheets_raw, list) or not sheets_raw:
+            raise CatalogError(f"{ctx}: 'sheets' must be a non-empty list")
+        parsed_sheets: list[str | int] = []
+        for item in sheets_raw:
+            if isinstance(item, bool) or not isinstance(item, (str, int)):
+                raise CatalogError(
+                    f"{ctx}: 'sheets' entries must be string names or integer indices"
+                )
+            if isinstance(item, str) and not item.strip():
+                raise CatalogError(f"{ctx}: 'sheets' entries must not be blank")
+            parsed_sheets.append(item)
+        sheets = tuple(parsed_sheets)
+
+    base_year_raw = raw.get("base_year")
+    base_year: int | None = None
+    if base_year_raw is not None:
+        if (
+            isinstance(base_year_raw, bool)
+            or not isinstance(base_year_raw, int)
+            or base_year_raw < 1900
+            or base_year_raw > 2200
+        ):
+            raise CatalogError(
+                f"{ctx}: 'base_year' must be a plausible four-digit year"
+            )
+        base_year = base_year_raw
+
     encoding = raw.get("encoding", "utf-8-sig")
     if not isinstance(encoding, str) or not encoding.strip():
         raise CatalogError(f"{ctx}: 'encoding' must be a non-empty string")
@@ -541,6 +578,7 @@ def _parse_file_spec(raw: Any, source_id: str, ctx: str) -> FileSpec:
         unit=unit,
         enabled=_require_bool(raw, "enabled", ctx, False),
         sheet=sheet,
+        sheets=sheets,
         header_row=_require_int(raw, "header_row", ctx, default=0),
         encoding=encoding,
         delimiter=delimiter,
@@ -552,6 +590,7 @@ def _parse_file_spec(raw: Any, source_id: str, ctx: str) -> FileSpec:
         annual_convention=AnnualConvention.parse(raw.get("annual_convention", "source_defined")),
         forecast_policy=ForecastPolicy.parse(raw.get("forecast_policy", "none")),
         year_label=YearLabel.parse(raw.get("year_label", "end_year")),
+        base_year=base_year,
         notes=_optional_str(raw, "notes", ctx),
     )
 
@@ -704,6 +743,7 @@ class SourceMapping:
     annual_convention: AnnualConvention = AnnualConvention.SOURCE_DEFINED
     year_label: YearLabel = YearLabel.END_YEAR
     emit_missing: bool = False
+    base_year: int | None = None
 
 
 @dataclass(frozen=True)
@@ -793,6 +833,20 @@ def _parse_mapping(raw: Any, indicator: IndicatorConfig, ctx: str) -> SourceMapp
         # Mappings for unlisted sources are allowed but always rank last (9999).
         pass
 
+    base_year_raw = raw.get("base_year")
+    base_year: int | None = None
+    if base_year_raw is not None:
+        if (
+            isinstance(base_year_raw, bool)
+            or not isinstance(base_year_raw, int)
+            or base_year_raw < 1900
+            or base_year_raw > 2200
+        ):
+            raise CatalogError(
+                f"{ctx}: 'base_year' must be a plausible four-digit year"
+            )
+        base_year = base_year_raw
+
     return SourceMapping(
         source_id=source_id,
         source_series_code=_require_str(raw, "source_series_code", ctx),
@@ -804,6 +858,7 @@ def _parse_mapping(raw: Any, indicator: IndicatorConfig, ctx: str) -> SourceMapp
         annual_convention=annual_convention,
         year_label=year_label,
         emit_missing=_require_bool(raw, "emit_missing", ctx, False),
+        base_year=base_year,
     )
 
 

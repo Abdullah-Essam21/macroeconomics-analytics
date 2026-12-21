@@ -18,6 +18,7 @@ SELECT
     o.source_period,
     o.source_frequency,
     o.source_value,
+    o.source_column_name,
     o.source_unit,
     o.source_status,
     COALESCE(o.source_vintage_date, r.vintage_date) AS vintage_date,

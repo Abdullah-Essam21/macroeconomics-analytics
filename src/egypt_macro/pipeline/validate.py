@@ -9,7 +9,7 @@ checks in ``ops.validation_results`` and writes a JSON artifact under
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,22 +17,39 @@ import duckdb
 import polars as pl
 
 from egypt_macro.catalog import IndicatorCatalog, SourceCatalog
-from egypt_macro.config import Paths, get_paths
+from egypt_macro.config import AppConfig, Paths, get_paths, load_app_config
 from egypt_macro.hashing import new_run_id
 from egypt_macro.io import atomic_write_json, ensure_dir, utc_now
 from egypt_macro.log import get_logger
 from egypt_macro.pipeline.common import (
     dataset_exists,
+    ensure_ops_runtime,
+    load_fx_regimes,
     read_optional_dataset,
 )
 from egypt_macro.pipeline.transform import (
+    GOLD_CONFLICT_COLUMNS,
+    GOLD_CONFLICT_SCHEMA,
     GOLD_COVERAGE_COLUMNS,
+    GOLD_COVERAGE_SCHEMA,
+    GOLD_FX_REGIME_COLUMNS,
+    GOLD_FX_REGIME_SCHEMA,
     GOLD_KPI_COLUMNS,
+    GOLD_KPI_SCHEMA,
     GOLD_MACRO_COLUMNS,
+    GOLD_MACRO_SCHEMA,
+    GOLD_REBASE_COLUMNS,
+    GOLD_REBASE_SCHEMA,
     GOLD_RELATIONSHIP_COLUMNS,
+    GOLD_RELATIONSHIP_SCHEMA,
+    GOLD_REVISION_COLUMNS,
+    GOLD_REVISION_SCHEMA,
     GOLD_ROLLING_COLUMNS,
+    GOLD_ROLLING_SCHEMA,
     OBSERVATION_COLUMNS,
+    OBSERVATION_SCHEMA,
     PRECEDENCE_SCHEMA,
+    ensure_schema,
 )
 from egypt_macro.sql_runner import SqlRunner
 
@@ -70,6 +87,22 @@ _BRONZE_REGISTRY_COLUMNS = [
     "created_at",
 ]
 
+_BRONZE_REGISTRY_SCHEMA: dict[str, Any] = {
+    "snapshot_id": pl.String,
+    "source_id": pl.String,
+    "source_url": pl.String,
+    "source_file": pl.String,
+    "retrieved_at": pl.Datetime("us"),
+    "vintage_date": pl.Date,
+    "sha256": pl.String,
+    "content_type": pl.String,
+    "license_url": pl.String,
+    "ingestion_run_id": pl.String,
+    "row_count": pl.Int64,
+    "status": pl.String,
+    "created_at": pl.Datetime("us"),
+}
+
 _BRONZE_RAW_COLUMNS = [
     "snapshot_id",
     "source_id",
@@ -78,6 +111,7 @@ _BRONZE_RAW_COLUMNS = [
     "source_period",
     "source_frequency",
     "source_value",
+    "source_column_name",
     "source_unit",
     "source_status",
     "source_vintage_date",
@@ -85,6 +119,24 @@ _BRONZE_RAW_COLUMNS = [
     "loaded_at",
 ]
 
+_BRONZE_RAW_SCHEMA: dict[str, Any] = {
+    "snapshot_id": pl.String,
+    "source_id": pl.String,
+    "source_series_code": pl.String,
+    "source_series_name": pl.String,
+    "source_period": pl.String,
+    "source_frequency": pl.String,
+    "source_value": pl.String,
+    "source_column_name": pl.String,
+    "source_unit": pl.String,
+    "source_status": pl.String,
+    "source_vintage_date": pl.Date,
+    "raw_row_hash": pl.String,
+    "loaded_at": pl.Datetime("us"),
+}
+
+# SQL validation layers are static: the persisted Parquet layers are loaded as
+# tables here rather than re-running the ingest/transform DAG.
 _SILVER_VIEWS_SQL = """
 CREATE OR REPLACE VIEW silver.v_source_current_observations AS
 SELECT
@@ -105,7 +157,9 @@ SELECT
     snapshot_hash,
     ingestion_run_id,
     missingness_code,
-    source_quality
+    source_quality,
+    source_column_name,
+    base_year
 FROM silver.indicator_observations
 WHERE is_current = TRUE;
 
@@ -147,13 +201,18 @@ SELECT
     fiscal_year,
     source_id,
     source_series_code,
+    source_unit,
     value,
     unit,
     is_forecast,
     vintage_date,
     snapshot_hash,
     ingestion_run_id,
-    is_current
+    is_current,
+    missingness_code,
+    source_quality,
+    source_column_name,
+    base_year
 FROM silver.indicator_observations;
 """
 
@@ -205,7 +264,12 @@ class ValidationResult:
         }
 
 
-def _create_table_from_frame(con: Any, table: str, frame: pl.DataFrame, columns: list[str]) -> None:
+def _create_table_from_frame(
+    con: Any,
+    table: str,
+    frame: pl.DataFrame,
+    columns: list[str],
+) -> None:
     register_name = f"_{table.replace('.', '_')}"
     con.register(register_name, frame.select(columns))
     con.execute(
@@ -214,30 +278,23 @@ def _create_table_from_frame(con: Any, table: str, frame: pl.DataFrame, columns:
     )
 
 
-def _empty_observations_frame() -> pl.DataFrame:
-    schema: dict[str, Any] = {
-        "observation_id": pl.String,
-        "indicator_code": pl.String,
-        "freq": pl.String,
-        "period_start": pl.Date,
-        "period_end": pl.Date,
-        "calendar_basis": pl.String,
-        "fiscal_year": pl.Int64,
-        "source_id": pl.String,
-        "source_series_code": pl.String,
-        "source_unit": pl.String,
-        "value": pl.Float64,
-        "unit": pl.String,
-        "is_forecast": pl.Boolean,
-        "vintage_date": pl.Date,
-        "snapshot_hash": pl.String,
-        "ingestion_run_id": pl.String,
-        "is_current": pl.Boolean,
-        "missingness_code": pl.String,
-        "source_quality": pl.String,
-        "created_at": pl.Datetime("us"),
-    }
+def _empty_frame(schema: dict[str, Any]) -> pl.DataFrame:
     return pl.DataFrame({name: [] for name in schema}, schema=schema)
+
+
+def _empty_observations_frame() -> pl.DataFrame:
+    schema = {**OBSERVATION_SCHEMA, "created_at": pl.Datetime("us")}
+    return _empty_frame(schema)
+
+
+def _load_typed_dataset(
+    directory: Path,
+    schema: dict[str, Any],
+) -> pl.DataFrame:
+    frame = read_optional_dataset(directory)
+    if frame is None:
+        return _empty_frame(schema)
+    return ensure_schema(frame, schema)
 
 
 def load_validation_database(
@@ -246,6 +303,8 @@ def load_validation_database(
     *,
     sources: SourceCatalog | None = None,
     indicators: IndicatorCatalog | None = None,
+    app: AppConfig | None = None,
+    as_of_date: date | None = None,
 ) -> None:
     """Load persisted Parquet layers into DuckDB tables/views for validation."""
     con.execute("SET TimeZone = 'UTC'")
@@ -253,29 +312,32 @@ def load_validation_database(
     con.execute("CREATE SCHEMA IF NOT EXISTS silver")
     con.execute("CREATE SCHEMA IF NOT EXISTS gold")
 
-    bronze_registry = read_optional_dataset(paths.bronze_snapshot_registry)
-    if bronze_registry is not None:
-        available = [c for c in _BRONZE_REGISTRY_COLUMNS if c in bronze_registry.columns]
-        _create_table_from_frame(
-            con, "bronze.snapshot_registry", bronze_registry, available
-        )
-    bronze_raw = read_optional_dataset(paths.bronze_observations_raw)
-    if bronze_raw is not None:
-        available = [c for c in _BRONZE_RAW_COLUMNS if c in bronze_raw.columns]
-        _create_table_from_frame(con, "bronze.observations_raw", bronze_raw, available)
+    bronze_registry = _load_typed_dataset(
+        paths.bronze_snapshot_registry, _BRONZE_REGISTRY_SCHEMA
+    )
+    _create_table_from_frame(
+        con,
+        "bronze.snapshot_registry",
+        bronze_registry,
+        _BRONZE_REGISTRY_COLUMNS,
+    )
+    bronze_raw = _load_typed_dataset(
+        paths.bronze_observations_raw, _BRONZE_RAW_SCHEMA
+    )
+    _create_table_from_frame(
+        con,
+        "bronze.observations_raw",
+        bronze_raw,
+        _BRONZE_RAW_COLUMNS,
+    )
 
-    silver_df = read_optional_dataset(paths.silver_observations)
-    if silver_df is None:
-        silver_df = _empty_observations_frame()
-    else:
-        if "created_at" not in silver_df.columns:
-            silver_df = silver_df.with_columns(pl.lit(None).alias("created_at"))
-    silver_columns = [*OBSERVATION_COLUMNS, "created_at"]
+    silver_schema = {**OBSERVATION_SCHEMA, "created_at": pl.Datetime("us")}
+    silver_df = _load_typed_dataset(paths.silver_observations, silver_schema)
     _create_table_from_frame(
         con,
         "silver.indicator_observations",
         silver_df,
-        silver_columns,
+        [*OBSERVATION_COLUMNS, "created_at"],
     )
 
     precedence_rows = indicators.precedence_rows() if indicators is not None else []
@@ -295,29 +357,72 @@ def load_validation_database(
     )
     con.execute(_SILVER_VIEWS_SQL)
 
-    gold_specs: list[tuple[str, Path, list[str]]] = [
-        ("gold.macro_series", paths.gold_macro_series, GOLD_MACRO_COLUMNS),
-        ("gold.kpi_macro", paths.gold_kpi_macro, GOLD_KPI_COLUMNS),
-        ("gold.coverage", paths.gold_coverage, GOLD_COVERAGE_COLUMNS),
+    ensure_ops_runtime(
+        con,
+        app=app,
+        sources=sources,
+        as_of_date=as_of_date,
+    )
+
+    gold_specs: list[tuple[str, Path, list[str], dict[str, Any]]] = [
+        ("gold.macro_series", paths.gold_macro_series, GOLD_MACRO_COLUMNS, GOLD_MACRO_SCHEMA),
+        ("gold.kpi_macro", paths.gold_kpi_macro, GOLD_KPI_COLUMNS, GOLD_KPI_SCHEMA),
+        ("gold.coverage", paths.gold_coverage, GOLD_COVERAGE_COLUMNS, GOLD_COVERAGE_SCHEMA),
         (
             "gold.relationship_correlations",
             paths.gold_relationship_correlations,
             GOLD_RELATIONSHIP_COLUMNS,
+            GOLD_RELATIONSHIP_SCHEMA,
         ),
         (
             "gold.relationship_rolling_correlations",
             paths.gold_relationship_rolling,
             GOLD_ROLLING_COLUMNS,
+            GOLD_ROLLING_SCHEMA,
+        ),
+        ("gold.revisions", paths.gold_revisions, GOLD_REVISION_COLUMNS, GOLD_REVISION_SCHEMA),
+        (
+            "gold.rebase_events",
+            paths.gold_rebase_events,
+            GOLD_REBASE_COLUMNS,
+            GOLD_REBASE_SCHEMA,
+        ),
+        (
+            "gold.source_conflicts",
+            paths.gold_source_conflicts,
+            GOLD_CONFLICT_COLUMNS,
+            GOLD_CONFLICT_SCHEMA,
+        ),
+        (
+            "gold.fx_regimes",
+            paths.gold_fx_regimes,
+            GOLD_FX_REGIME_COLUMNS,
+            GOLD_FX_REGIME_SCHEMA,
         ),
     ]
-    for table, directory, columns in gold_specs:
-        frame = read_optional_dataset(directory)
-        if frame is None:
-            continue
-        available = [column for column in columns if column in frame.columns]
-        _create_table_from_frame(con, table, frame, available)
+    frames: dict[str, pl.DataFrame] = {}
+    for table, directory, columns, schema in gold_specs:
+        frame = _load_typed_dataset(directory, schema)
+        frames[table] = frame
+        _create_table_from_frame(con, table, frame, columns)
 
-    _ = sources
+    # Silver FX regimes mirror the persisted Gold annotation table so the
+    # config-to-Gold copy is validated against what was actually published.
+    fx_frame = frames["gold.fx_regimes"]
+    load_fx_regimes(
+        con,
+        [
+            {
+                "regime_id": row["regime_id"],
+                "start_date": row["start_date"],
+                "end_date": row["end_date"],
+                "label": row["label"],
+                "description": row["description"],
+            }
+            for row in fx_frame.iter_rows(named=True)
+        ],
+        table="silver.fx_regimes",
+    )
 
 
 def run_validation_sql(
@@ -406,7 +511,9 @@ def validate(
     sql_dir: str | Path | None = None,
     sources: SourceCatalog | None = None,
     indicators: IndicatorCatalog | None = None,
+    app: AppConfig | None = None,
     run_id: str | None = None,
+    as_of_date: date | None = None,
     logger: Any | None = None,
 ) -> ValidationResult:
     """Validate the persisted Parquet layers and write DQ results."""
@@ -418,6 +525,9 @@ def validate(
     )
     resolved_indicators = indicators or IndicatorCatalog.load(
         resolved_paths.indicators_config if resolved_paths.indicators_config.is_dir() else None
+    )
+    resolved_app = app or load_app_config(
+        resolved_paths.app_config if resolved_paths.app_config.is_file() else None
     )
     resolved_run_id = run_id or new_run_id()
 
@@ -434,6 +544,8 @@ def validate(
             resolved_paths,
             sources=resolved_sources,
             indicators=resolved_indicators,
+            app=resolved_app,
+            as_of_date=as_of_date,
         )
         checks.extend(run_validation_sql(con, resolved_sql_dir, run_id=resolved_run_id))
     finally:

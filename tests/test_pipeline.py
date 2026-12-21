@@ -151,6 +151,7 @@ def _transform(
     app: AppConfig,
     *,
     run_id: str,
+    as_of_date: date | None = None,
 ) -> Any:
     return transform(
         paths,
@@ -158,6 +159,7 @@ def _transform(
         indicators=indicators,
         app=app,
         run_id=run_id,
+        as_of_date=as_of_date,
     )
 
 
@@ -167,12 +169,16 @@ def _validate(
     indicators: IndicatorCatalog,
     *,
     run_id: str,
+    app: AppConfig | None = None,
+    as_of_date: date | None = None,
 ) -> Any:
     return validate(
         paths,
         sources=sources,
         indicators=indicators,
+        app=app,
         run_id=run_id,
+        as_of_date=as_of_date,
     )
 
 
@@ -305,11 +311,36 @@ def test_transform_writes_directory_parquet_partitions_and_kpi(tmp_path: Path) -
     assert result.coverage == 3
     assert result.relationship_correlations == 1
     assert result.relationship_rolling == 1
+    assert result.revisions == 0
+    assert result.rebase_events == 0
+    assert result.source_conflicts == 0
+    assert result.fx_regimes == 15
+    assert {
+        "gold_revisions",
+        "gold_rebase_events",
+        "gold_source_conflicts",
+        "gold_fx_regimes",
+    } <= set(result.outputs)
 
     for output in result.outputs.values():
         assert output.is_dir()
         assert output.suffix != ".parquet"
         assert dataset_files(output)
+
+    assert read_parquet_dataset(paths.gold_fx_regimes).height == 15
+    coverage = read_parquet_dataset(paths.gold_coverage)
+    expected_by_indicator = dict(
+        zip(
+            coverage["indicator_code"].to_list(),
+            coverage["expected_periods"].to_list(),
+            strict=True,
+        )
+    )
+    assert expected_by_indicator == {
+        "CPI_INFLATION": 3,
+        "NOMINAL_INTEREST_RATE": 3,
+        "GOV_BALANCE_GDP": 2,
+    }
 
     # Hive-style partitions per spec §5.6.
     assert (
@@ -521,6 +552,23 @@ def test_validate_artifacts_and_missing_dataset_failure(tmp_path: Path) -> None:
         "gold_kpi_macro_duplicate_pk",
         "gold_fiscal_calendar_separation",
         "gold_real_interest_rate_formula",
+        "gold_macro_base_year_preserved",
+        "gold_revision_diff_consistency",
+        "gold_revision_classification",
+        "gold_rebase_event_validity",
+        "gold_rebase_event_coverage",
+        "gold_source_conflict_validity",
+        "gold_source_conflict_coverage",
+        "fx_regime_valid_label",
+        "gold_fx_regimes_match_silver",
+        "gold_coverage_expected_periods",
+        "gold_coverage_max_gap",
+        "gold_coverage_actual_forecast",
+        "gold_coverage_coverage_badge",
+        "gold_coverage_provenance",
+        "gold_coverage_reporting_lag",
+        "gold_coverage_freshness_badge",
+        "gold_coverage_freshness_thresholds",
     } <= check_names
     assert all(check["passed"] for check in payload["checks"])
     assert all(check["violations"] == 0 for check in payload["checks"])
@@ -553,6 +601,10 @@ def test_publish_creates_versioned_db_and_atomic_manifest(tmp_path: Path) -> Non
         "gold.coverage": 3,
         "gold.relationship_correlations": 1,
         "gold.relationship_rolling_correlations": 1,
+        "gold.revisions": 0,
+        "gold.rebase_events": 0,
+        "gold.source_conflicts": 0,
+        "gold.fx_regimes": 15,
     }
     assert result.git_commit == "unknown"  # temp root is not a git repository
 
@@ -594,6 +646,10 @@ def test_publish_creates_versioned_db_and_atomic_manifest(tmp_path: Path) -> Non
             "coverage",
             "relationship_correlations",
             "relationship_rolling_correlations",
+            "revisions",
+            "rebase_events",
+            "source_conflicts",
+            "fx_regimes",
         }
         assert con.execute("SELECT COUNT(*) FROM gold.macro_series").fetchone()[0] == 8
         assert con.execute("SELECT COUNT(*) FROM gold.kpi_macro").fetchone()[0] == 5
@@ -722,3 +778,209 @@ def test_publish_requires_gold_datasets(tmp_path: Path) -> None:
         _publish(paths, sources, indicators, app, run_id="pub-empty")
     assert not paths.manifest.exists()
     assert not paths.warehouse_published.exists()
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 end-to-end: base_year, revisions, validation and publish
+# ---------------------------------------------------------------------------
+
+
+def test_phase4_revision_base_year_validation_and_publish(tmp_path: Path) -> None:
+    paths, sources, indicators, app = _prepare(tmp_path)
+
+    # Mark the CBE nominal-interest-rate file with base_year=2015.
+    sources_path = paths.sources_config
+    raw_sources = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
+    cbe_specs = [
+        spec
+        for spec in raw_sources["sources"]["cbe"]["files"]
+        if spec["name"] == "cbe_nominal_interest_rate"
+    ]
+    assert len(cbe_specs) == 1
+    cbe_specs[0]["base_year"] = 2015
+    sources_path.write_text(
+        yaml.safe_dump(raw_sources, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    sources = SourceCatalog.load(sources_path)
+
+    first_ingest = _ingest(
+        paths, sources, indicators, app, run_id="ingest-v1", vintage=VINTAGE_1
+    )
+    assert first_ingest.errors == []
+    assert first_ingest.observation_rows_written == 41
+
+    as_of = date(2026, 12, 21)
+    first_transform = _transform(
+        paths, sources, indicators, app, run_id="transform-v1", as_of_date=as_of
+    )
+    assert first_transform.observations == 8
+    assert first_transform.macro_series == 8
+    assert first_transform.kpi_macro == 5
+    assert first_transform.revisions == 0
+    assert first_transform.rebase_events == 0
+    assert first_transform.source_conflicts == 0
+    assert first_transform.fx_regimes == 15
+
+    silver_v1 = read_parquet_dataset(paths.silver_observations)
+    cbe_silver_v1 = silver_v1.filter(
+        (pl.col("indicator_code") == "NOMINAL_INTEREST_RATE")
+        & (pl.col("source_id") == "cbe")
+    )
+    assert cbe_silver_v1.height == 3
+    assert cbe_silver_v1["base_year"].to_list() == [2015, 2015, 2015]
+    cpi_silver_v1 = silver_v1.filter(pl.col("indicator_code") == "CPI_INFLATION")
+    assert set(cpi_silver_v1["base_year"].to_list()) == {None}
+    macro_v1 = read_parquet_dataset(paths.gold_macro_series)
+    cbe_macro_v1 = macro_v1.filter(
+        pl.col("indicator_code") == "NOMINAL_INTEREST_RATE"
+    )
+    assert cbe_macro_v1["base_year"].to_list() == [2015, 2015, 2015]
+    assert read_parquet_dataset(paths.gold_revisions).height == 0
+
+    # Revise CBE 2020 from 15.0 to 15.75 (+5% => MATERIAL revision).
+    _write_csv(
+        paths.incoming / "cbe" / "interest_rate.csv",
+        [("2020", "15.75"), ("2021", "18"), ("2022", "25")],
+    )
+    second_ingest = _ingest(
+        paths, sources, indicators, app, run_id="ingest-v2", vintage=VINTAGE_2
+    )
+    assert second_ingest.errors == []
+    assert second_ingest.observation_rows_written == 3
+
+    second_transform = _transform(
+        paths, sources, indicators, app, run_id="transform-v2", as_of_date=as_of
+    )
+    assert second_transform.observations == 11  # 8 + 3 revised CBE vintages
+    assert second_transform.macro_series == 8
+    assert second_transform.kpi_macro == 5
+    assert second_transform.coverage == 3
+    assert second_transform.revisions == 1
+    assert second_transform.rebase_events == 0
+    assert second_transform.source_conflicts == 0
+    assert second_transform.fx_regimes == 15
+    assert second_transform.relationship_correlations == 1
+    assert second_transform.relationship_rolling == 1
+
+    revisions = read_parquet_dataset(paths.gold_revisions)
+    assert revisions.height == 1
+    revision = revisions.row(0, named=True)
+    assert revision["indicator_code"] == "NOMINAL_INTEREST_RATE"
+    assert revision["source_id"] == "cbe"
+    assert revision["freq"] == "ANNUAL"
+    assert revision["calendar_basis"] == "CALENDAR_YEAR"
+    assert revision["period_start"] == date(2020, 1, 1)
+    assert revision["period_end"] == date(2020, 12, 31)
+    assert revision["is_forecast"] is False
+    assert revision["vintage_date"] == VINTAGE_2
+    assert revision["value"] == pytest.approx(15.75)
+    assert revision["previous_vintage"] == VINTAGE_1
+    assert revision["previous_value"] == pytest.approx(15.0)
+    assert revision["absolute_change"] == pytest.approx(0.75)
+    assert revision["relative_change"] == pytest.approx(0.05)
+    assert revision["revision_class"] == "MATERIAL"
+
+    silver_v2 = read_parquet_dataset(paths.silver_observations)
+    cbe_silver_v2 = silver_v2.filter(
+        (pl.col("indicator_code") == "NOMINAL_INTEREST_RATE")
+        & (pl.col("period_start") == date(2020, 1, 1))
+    ).sort("vintage_date")
+    assert cbe_silver_v2.height == 2
+    assert cbe_silver_v2["value"].to_list() == [15.0, 15.75]
+    assert cbe_silver_v2["is_current"].to_list() == [False, True]
+    assert set(cbe_silver_v2["base_year"].to_list()) == {2015}
+
+    macro_v2 = read_parquet_dataset(paths.gold_macro_series)
+    cbe_macro_v2 = macro_v2.filter(
+        pl.col("indicator_code") == "NOMINAL_INTEREST_RATE"
+    ).sort("period_start")
+    assert cbe_macro_v2["value"].to_list() == [15.75, 18.0, 25.0]
+    assert cbe_macro_v2["vintage_date"].to_list() == [VINTAGE_2] * 3
+    assert cbe_macro_v2["base_year"].to_list() == [2015, 2015, 2015]
+    assert read_parquet_dataset(paths.gold_rebase_events).height == 0
+    assert read_parquet_dataset(paths.gold_source_conflicts).height == 0
+    assert read_parquet_dataset(paths.gold_fx_regimes).height == 15
+
+    validation = _validate(
+        paths,
+        sources,
+        indicators,
+        run_id="validate-phase4",
+        app=app,
+        as_of_date=as_of,
+    )
+    assert validation.status == "PASSED"
+    assert validation.passed
+    assert validation.failures == []
+    payload = read_json(validation.results_path)
+    assert payload["status"] == "PASSED"
+    all_checks = payload["checks"]
+    assert all_checks
+    assert all(check["passed"] for check in all_checks)
+    assert all(check["violations"] == 0 for check in all_checks)
+    check_names = {check["check_name"] for check in all_checks}
+    assert {
+        "gold_macro_base_year_preserved",
+        "gold_revision_diff_consistency",
+        "gold_revision_classification",
+        "gold_revisions_duplicate_pk",
+        "gold_rebase_event_validity",
+        "gold_rebase_event_coverage",
+        "gold_source_conflict_validity",
+        "gold_source_conflict_coverage",
+        "fx_regime_valid_label",
+        "fx_regime_valid_dates",
+        "fx_regime_non_overlapping",
+        "gold_fx_regimes_match_silver",
+        "gold_coverage_duplicate_pk",
+        "gold_coverage_row_coverage",
+        "gold_coverage_expected_periods",
+        "gold_coverage_max_gap",
+        "gold_coverage_actual_forecast",
+        "gold_coverage_coverage_badge",
+        "gold_coverage_provenance",
+        "gold_coverage_reporting_lag",
+        "gold_coverage_freshness_badge",
+        "gold_coverage_freshness_thresholds",
+    } <= check_names
+
+    published = _publish(
+        paths, sources, indicators, app, run_id="pub-phase4"
+    )
+    assert published.status == "published"
+    assert published.validation.passed
+    assert published.table_row_counts == {
+        "gold.macro_series": 8,
+        "gold.kpi_macro": 5,
+        "gold.coverage": 3,
+        "gold.relationship_correlations": 1,
+        "gold.relationship_rolling_correlations": 1,
+        "gold.revisions": 1,
+        "gold.rebase_events": 0,
+        "gold.source_conflicts": 0,
+        "gold.fx_regimes": 15,
+    }
+
+    con = duckdb.connect(str(published.database_path), read_only=True)
+    try:
+        assert con.execute(
+            "SELECT indicator_code, source_id, value, previous_value, "
+            "absolute_change, relative_change, revision_class "
+            "FROM gold.revisions"
+        ).fetchone() == (
+            "NOMINAL_INTEREST_RATE",
+            "cbe",
+            pytest.approx(15.75),
+            pytest.approx(15.0),
+            pytest.approx(0.75),
+            pytest.approx(0.05),
+            "MATERIAL",
+        )
+        assert con.execute("SELECT COUNT(*) FROM gold.fx_regimes").fetchone()[0] == 15
+        assert con.execute(
+            "SELECT DISTINCT base_year FROM gold.macro_series "
+            "WHERE indicator_code = 'NOMINAL_INTEREST_RATE'"
+        ).fetchall() == [(2015,)]
+    finally:
+        con.close()

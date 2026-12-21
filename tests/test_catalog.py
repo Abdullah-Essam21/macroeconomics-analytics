@@ -813,3 +813,121 @@ mappings:
     assert minimal.by_tier(2)[0].source_id == "capmas"
     assert SemanticType.parse("stock") is SemanticType.STOCK
     assert Frequency.parse("annual") is Frequency.ANNUAL
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: base_year and multi-sheet file specs
+# ---------------------------------------------------------------------------
+
+
+def test_real_catalog_gdp_base_year_mapping() -> None:
+    indicators = IndicatorCatalog.load()
+    wdi = indicators.get("GDP_REAL_GROWTH").mapping_for("world_bank_wdi")
+    weo = indicators.get("GDP_REAL_GROWTH").mapping_for("imf_weo")
+    assert wdi is not None and weo is not None
+    assert wdi.base_year == 2015
+    assert weo.base_year is None
+    assert indicators.get("GDP_CURRENT_USD").mapping_for("world_bank_wdi").base_year is None
+
+
+def _sources_with_file_block(tmp_path: Path, name: str, file_lines: list[str]) -> Path:
+    folder = tmp_path / name
+    folder.mkdir()
+    body = "\n".join(
+        [
+            "version: 1",
+            "sources:",
+            "  capmas:",
+            "    name: CAPMAS",
+            "    tier: 2",
+            "    adapter: file_drop",
+            "    enabled: true",
+            "    files:",
+            "      - name: test_file",
+            "        indicator_code: CPI_INFLATION",
+            '        path_glob: "**/*.xlsx"',
+            "        period_column: period",
+            "        value_column: value",
+            "        frequency: annual",
+            "        calendar_basis: CALENDAR_YEAR",
+            "        unit: percent",
+            *[f"        {line}" for line in file_lines],
+            "",
+        ]
+    )
+    path = folder / "sources.yaml"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_file_spec_parses_sheets_and_base_year(tmp_path: Path) -> None:
+    path = _sources_with_file_block(
+        tmp_path,
+        "valid",
+        ["sheets: [Data, 1]", "header_row: 2", "base_year: 2015", "enabled: true"],
+    )
+    sources = SourceCatalog.load(path)
+    spec = sources.get("capmas").files[0]
+    assert spec.sheets == ("Data", 1)
+    assert spec.sheet is None
+    assert spec.header_row == 2
+    assert spec.base_year == 2015
+    assert spec.to_mapping().base_year == 2015
+    assert spec.to_mapping().source_series_code == "test_file"
+
+
+def test_file_spec_sheets_and_base_year_errors(tmp_path: Path) -> None:
+    cases: list[tuple[str, list[str], str]] = [
+        ("both", ["sheet: Data", "sheets: [Data]", "base_year: 2015"], "not both"),
+        ("empty_sheets", ["sheets: []"], "non-empty list"),
+        ("bad_sheets_type", ["sheets: Data"], "non-empty list"),
+        ("bool_sheet_entry", ["sheets: [true]"], "string names or integer indices"),
+        ("blank_sheet_entry", ["sheets: ['   ']"], "must not be blank"),
+        ("bad_sheet_single", ["sheet: true"], "'sheet' must be"),
+        ("bad_base_year_low", ["base_year: 1800"], "plausible four-digit year"),
+        ("bad_base_year_high", ["base_year: 2300"], "plausible four-digit year"),
+        ("bad_base_year_str", ["base_year: '2015'"], "plausible four-digit year"),
+        ("bad_base_year_bool", ["base_year: true"], "plausible four-digit year"),
+    ]
+    for name, lines, message in cases:
+        path = _sources_with_file_block(tmp_path, name, lines)
+        with pytest.raises(CatalogError, match=message):
+            SourceCatalog.load(path)
+
+
+def test_indicator_mapping_parses_base_year(tmp_path: Path) -> None:
+    valid_folder = tmp_path / "valid"
+    valid_folder.mkdir()
+    valid = _single_indicator_file(
+        """\
+mappings:
+  - source_id: world_bank_wdi
+    source_series_code: X
+    source_unit: percent
+    source_frequency: annual
+    calendar_basis: CALENDAR_YEAR
+    base_year: 2015
+"""
+    )
+    (valid_folder / "valid.yaml").write_text(valid, encoding="utf-8")
+    indicators = IndicatorCatalog.load(valid_folder)
+    mapping = indicators.get("TEST_INDICATOR").mapping_for("world_bank_wdi")
+    assert mapping is not None
+    assert mapping.base_year == 2015
+
+    invalid_folder = tmp_path / "invalid"
+    invalid_folder.mkdir()
+    invalid = _single_indicator_file(
+        """\
+mappings:
+  - source_id: world_bank_wdi
+    source_series_code: X
+    source_unit: percent
+    source_frequency: annual
+    calendar_basis: CALENDAR_YEAR
+    base_year: 1700
+"""
+    )
+    (invalid_folder / "invalid.yaml").write_text(invalid, encoding="utf-8")
+    with pytest.raises(CatalogError, match="plausible four-digit year"):
+        IndicatorCatalog.load(invalid_folder)

@@ -49,6 +49,7 @@ indicators:
         transform: identity
         forecast_policy: none
         annual_convention: source_defined
+        base_year: 2015
       - source_id: imf_weo
         source_series_code: NGDP_RPCH
         source_unit: percent

@@ -19,7 +19,7 @@ SQL runner. No dbt, no distributed infrastructure, no fragile PDF/HTML scraping 
 | 1 | Foundation, scope, architecture, core primitives | ✅ Complete |
 | 2 | Source catalog, precedence, fiscal-year alignment, indicator YAML, adapters | ✅ Complete |
 | 3 | Medallion schemas, DuckDB DDL, atomic publish, KPI engine | ✅ Complete |
-| 4 | Data quality, revisions, coverage badges, edge cases | ⏳ Planned |
+| 4 | Data quality, revisions, coverage badges, edge cases | ✅ Complete |
 | 5 | Streamlit UX, pure-SQL runner CLI, roadmap & acceptance checklist | ⏳ Planned |
 
 ## Architecture
@@ -113,6 +113,7 @@ These rules are enforced in code and tests, not just convention:
 │   ├── bronze/             # snapshots/, observations_raw/, snapshot_registry/
 │   ├── silver/             # indicator_observations/ (Parquet dataset)
 │   └── gold/               # macro_series/, kpi_macro/, coverage/, revisions/,
+│                           # rebase_events/, source_conflicts/, fx_regimes/,
 │                           # relationships/correlations/, relationships/rolling/
 ├── warehouse/              # staging/ builds and published/ versioned DuckDBs
 ├── metadata/               # ingestion_runs/, source_registry/, dq_results/
@@ -230,6 +231,35 @@ first SQL error.
   `warehouse/current.json`. Published versions are never overwritten; old
   versions are pruned best-effort and the version referenced by the manifest
   is never deleted.
+
+## Data quality, revisions and edge cases (Phase 4)
+
+- **Coverage & freshness** — `gold.coverage` is computed per
+  `(indicator_code, freq, calendar_basis)`. Expected periods use a floor-based
+  month span (so a 3-year annual series is 3 periods, not 4), and the same
+  formula is re-checked in validation. It reports observed/expected/gap counts,
+  actual vs forecast splits, `GREEN/YELLOW/RED/GRAY` coverage badges, source
+  provenance, reporting lag and a freshness badge driven by configurable
+  per-frequency thresholds (`config/app.yaml`).
+- **Revisions & rebasing** — `gold.revisions` diffs each source, frequency,
+  basis and forecast flag across consecutive vintages, classifying changes as
+  `NEGLIGIBLE/MINOR/MATERIAL/MAJOR/UNCLASSIFIED` with configurable relative
+  thresholds; unchanged values and first vintages are omitted. `gold.rebase_events`
+  flags `VINTAGE_REBASE`, `PERIOD_BOUNDARY_REBASE` and `SOURCE_SPLICE_REBASE`
+  when `base_year` metadata changes across vintages or adjacent periods/sources.
+- **Source conflicts** — `gold.source_conflicts` compares the preferred source
+  against every other current source and reports disagreements that exceed both
+  configured absolute and relative tolerances, never deleting losing rows.
+- **FX regimes** — 15 non-overlapping analytical regimes from 1960 to the
+  open-ended 2024 float are defined in `config/app.yaml`, synced into
+  `silver.fx_regimes`/`gold.fx_regimes`, and validated for labels, dates,
+  overlap and parity.
+- **Fiscal-year edge cases** — July–June fiscal-year and fiscal-quarter identity
+  and boundaries (`FY2024 Q1 = 2023-07-01..2023-09-30`) are asserted across
+  Bronze/Silver/Gold, and fiscal periods are never merged with calendar periods.
+- **Manual drops & metadata** — file-drop specs support multi-sheet XLSX,
+  bilingual headers/aliases, and optional `base_year`; normalized observations
+  preserve `source_column_name` and `base_year` through Silver and Gold.
 
 ## Data sources and licensing
 
