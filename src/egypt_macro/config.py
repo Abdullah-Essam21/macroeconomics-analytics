@@ -120,6 +120,10 @@ class Paths:
         return self.bronze / "observations_raw"
 
     @property
+    def bronze_snapshot_registry(self) -> Path:
+        return self.bronze / "snapshot_registry"
+
+    @property
     def silver(self) -> Path:
         return self.data / "silver"
 
@@ -146,6 +150,14 @@ class Paths:
     @property
     def gold_revisions(self) -> Path:
         return self.gold / "revisions"
+
+    @property
+    def gold_relationship_correlations(self) -> Path:
+        return self.gold / "relationships" / "correlations"
+
+    @property
+    def gold_relationship_rolling(self) -> Path:
+        return self.gold / "relationships" / "rolling"
 
     @property
     def warehouse(self) -> Path:

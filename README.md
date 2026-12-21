@@ -18,7 +18,7 @@ SQL runner. No dbt, no distributed infrastructure, no fragile PDF/HTML scraping 
 |---|---|---|
 | 1 | Foundation, scope, architecture, core primitives | ✅ Complete |
 | 2 | Source catalog, precedence, fiscal-year alignment, indicator YAML, adapters | ✅ Complete |
-| 3 | Medallion schemas, DuckDB DDL, atomic publish, KPI engine | ⏳ Planned |
+| 3 | Medallion schemas, DuckDB DDL, atomic publish, KPI engine | ✅ Complete |
 | 4 | Data quality, revisions, coverage badges, edge cases | ⏳ Planned |
 | 5 | Streamlit UX, pure-SQL runner CLI, roadmap & acceptance checklist | ⏳ Planned |
 
@@ -101,17 +101,19 @@ These rules are enforced in code and tests, not just convention:
 │   ├── log.py              # UTC logging under the egypt_macro namespace
 │   ├── catalog.py          # source + indicator catalogs, precedence, validation
 │   ├── align.py            # fiscal-year alignment and explicit aggregation rules
+│   ├── sql_runner.py       # deterministic pure-DuckDB SQL DAG runner + checksums
 │   ├── adapters/           # base contract, snapshot store, WDI/WEO/IFS/FRED/file-drop
-│   ├── pipeline/           # ingest / transform / validate / publish (Phase 3+)
+│   ├── pipeline/           # ingest / transform / validate / publish (Phase 3)
 │   ├── dq/                 # checks and revisions (Phase 4)
 │   └── cli.py              # python -m egypt_macro.cli (Phase 5)
 ├── sql/                    # numbered stages: 00_bootstrap, 10_bronze, 20_silver,
 │                           #                 30_gold, 90_validation
 ├── data/
 │   ├── incoming/           # manual file drops (ignored by git)
-│   ├── bronze/             # snapshots/ and observations_raw/ (Parquet datasets)
+│   ├── bronze/             # snapshots/, observations_raw/, snapshot_registry/
 │   ├── silver/             # indicator_observations/ (Parquet dataset)
-│   └── gold/               # macro_series/, kpi_macro/, coverage/, revisions/
+│   └── gold/               # macro_series/, kpi_macro/, coverage/, revisions/,
+│                           # relationships/correlations/, relationships/rolling/
 ├── warehouse/              # staging/ builds and published/ versioned DuckDBs
 ├── metadata/               # ingestion_runs/, source_registry/, dq_results/
 ├── dashboard/              # Streamlit app, pages, components (Phase 5)
@@ -187,6 +189,47 @@ FRED credentials are read from `FRED_API_KEY`, never logged, and redacted from
 snapshot metadata. CSV and XLSX manual file drops support bilingual column aliases,
 configurable header rows, sheets, and fiscal-year labels; file-drop specs are
 disabled templates until real files are placed in `data/incoming/<source_id>/`.
+
+## Medallion schemas, SQL DAG and KPI engine (Phase 3)
+
+`sql/` holds the deterministic DuckDB DDL and transformations, executed by
+`egypt_macro.sql_runner` in stage order `00_bootstrap → 10_bronze → 20_silver →
+30_gold → 90_validation`. Scripts are ordered by `(stage_order, numeric_prefix,
+POSIX path)`; duplicate numeric prefixes are rejected *per stage folder*;
+checksums are recorded in `ops.sql_script_runs`; execution fails fast on the
+first SQL error.
+
+- **Bronze** — `snapshot_registry` and `observations_raw` tables plus provenance
+  views; immutable snapshots stay content-addressed on disk and are also
+  mirrored into directory-based Parquet datasets (`data/bronze/`).
+- **Silver** — canonical `indicator_observations` with `is_current` resolved
+  **per source** (latest `vintage_date`, then `snapshot_hash`, then
+  `observation_id`); all vintages remain in `silver.v_all_vintages`. Global
+  preferred selection (`silver.v_current_observations`) applies
+  `silver.source_precedence` (generated from indicator `source_priority`)
+  without deleting losing sources.
+- **Gold** — `macro_series` and `kpi_macro` keyed by full time identity
+  (`freq`, `period_end`, `calendar_basis`, `is_forecast`, with `fiscal_year`
+  only on fiscal rows); `coverage`; and pairwise-complete relationship outputs
+  (`relationship_correlations`, `relationship_rolling_correlations` for
+  windows 3 and 5; no interpolation). Derived KPIs include GDP per capita,
+  trade balance/openness, FDI and remittances ratios, and both real-rate
+  measures: the primary `real_interest_rate = nominal_interest_rate -
+  inflation` and the separately labelled `exact_ex_post_real_rate =
+  ((1 + nominal/100) / (1 + inflation/100) - 1) * 100`.
+- **Parquet layout** — Silver, Gold macro and Gold KPI datasets are
+  Hive-partitioned (`source_id/freq/year` and `freq/calendar_basis/year`);
+  every dataset is a directory with part files.
+- **Validation & atomic publish** — `pipeline.validate` rebuilds a fresh
+  DuckDB from persisted Parquet, runs the `90_validation` assertions and writes
+  `metadata/dq_results/<run_id>.json` + `latest.json`. `pipeline.publish`
+  builds `warehouse/staging/build_<run_id>.duckdb`, runs validation again and
+  blocks on failure without touching the manifest, builds
+  `warehouse/published/macro_<run_id>.duckdb` from validated Gold Parquet,
+  verifies a read-only open, then atomically swaps only
+  `warehouse/current.json`. Published versions are never overwritten; old
+  versions are pruned best-effort and the version referenced by the manifest
+  is never deleted.
 
 ## Data sources and licensing
 
