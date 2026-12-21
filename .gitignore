@@ -1,13 +1,76 @@
+# ---------------------------------------------------------------------------
+# Local-only / internal material
+# ---------------------------------------------------------------------------
+# The specification and other internal documents stay on disk but never ship.
+docs/
+
+# Pre-platform material (notebooks, old scripts, old data) retained on disk only.
+legacy/
+
+# Secrets. Never commit credentials.
 .env
-data/raw/*.csv
-data/raw/*.xlsx
-data/raw/*
-data/processed/*.csv
+*.pem
+*.key
 
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
 
-# Ignore all data files
-data/**/*.csv
-data/**/*.xlsx
+# ---------------------------------------------------------------------------
+# Platform artifacts (regenerable; directories are kept via .gitkeep)
+# ---------------------------------------------------------------------------
+# Raw landing zone is never versioned.
+data/incoming/**
+!data/incoming/.gitkeep
 
-# BUT, do not ignore the .gitkeep files
-!**/ .gitkeep
+# Medallion datasets: Bronze snapshots + observations, Silver, Gold.
+data/bronze/**
+!data/bronze/**/
+!data/bronze/**/.gitkeep
+
+data/silver/**
+!data/silver/**/
+!data/silver/**/.gitkeep
+
+data/gold/**
+!data/gold/**/
+!data/gold/**/.gitkeep
+
+# DuckDB builds and the publish manifest are runtime state, not source.
+warehouse/staging/**
+!warehouse/staging/.gitkeep
+
+warehouse/published/**
+!warehouse/published/.gitkeep
+
+warehouse/current.json
+
+# Ingestion runs, DQ results and the local source registry.
+metadata/**
+!metadata/**/
+!metadata/**/.gitkeep
+
+# ---------------------------------------------------------------------------
+# OS / editor noise
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,34 @@
+# ---------------------------------------------------------------------------
+# Platform-wide application configuration.
+#
+# Source definitions live in config/sources.yaml (Phase 2).
+# Indicator definitions live in config/indicators/*.yaml (Phase 2).
+# Freshness thresholds live with the coverage configuration (Phase 4).
+# ---------------------------------------------------------------------------
+
+platform:
+  name: Egypt Macroeconomics Data Platform
+  country_code: EGY
+  currency: EGP
+  # MVP window (spec §1.2). Archival mode is opt-in per indicator.
+  default_start_year: 2000
+  archival_start_year: 1960
+  # Egypt's fiscal year runs 1 July - 30 June (spec §2.3).
+  fiscal_year_start_month: 7
+  timezone: UTC
+
+http:
+  # Every adapter must identify itself (spec §1.9).
+  user_agent: "egypt-macro-platform/0.1 (+https://github.com/Abdullah-Essam21/macroeconomics-analytics)"
+  timeout_seconds: 30.0
+  max_retries: 5
+  backoff_seconds: 1.0
+  backoff_max_seconds: 30.0
+  # Default client-side throttle; adapters may request a stricter limit.
+  rate_limit_per_second: 1.0
+
+publishing:
+  # Bumped when the published warehouse contract changes incompatibly.
+  schema_version: 1
+  # Number of versioned DuckDB files kept before retention cleanup.
+  keep_published_versions: 5
