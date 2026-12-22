@@ -37,7 +37,7 @@ def copy_project(
 
     sources_path = root / "config" / "sources.yaml"
     data = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
-    for source_id in ("world_bank_wdi", "imf_weo", "imf_ifs"):
+    for source_id in ("world_bank_wdi", "imf_weo", "imf_ifs", "mped"):
         data["sources"][source_id]["enabled"] = False
     data["sources"]["fred"]["enabled"] = enable_fred
 

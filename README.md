@@ -3,14 +3,17 @@
 A reproducible, local-first data platform for Egypt macroeconomic analysis.
 
 The platform ingests observations from authoritative public sources (World Bank WDI,
-IMF WEO, IMF IFS, FRED, plus manual CBE / CAPMAS / Ministry of Finance files),
+IMF WEO, IMF IFS, FRED, MPED official national accounts / public investment /
+governorate accounts, plus manual CBE / CAPMAS / Ministry of Finance files),
 preserves immutable raw snapshots and vintage history, normalizes observations into
 a common time-series model, computes derived macroeconomic KPIs, and serves
 validated Gold datasets through versioned DuckDB builds to a read-only Streamlit
 dashboard.
 
 **Stack:** Python 3.10+ · Polars · PyArrow · DuckDB · Streamlit + Plotly · pure DuckDB
-SQL runner. No dbt, no distributed infrastructure, no fragile PDF/HTML scraping in the MVP.
+SQL runner. No dbt, no distributed infrastructure, no fragile PDF scraping in the
+MVP; MPED data comes from the same JSON report endpoints its public analytics pages
+call.
 
 ## Phase status
 
@@ -21,6 +24,7 @@ SQL runner. No dbt, no distributed infrastructure, no fragile PDF/HTML scraping 
 | 3 | Medallion schemas, DuckDB DDL, atomic publish, KPI engine | ✅ Complete |
 | 4 | Data quality, revisions, coverage badges, edge cases | ✅ Complete |
 | 5 | Streamlit UX, pure-SQL runner CLI, roadmap & acceptance checklist | ✅ Complete |
+| 6 | MPED official accounts adapter, dimensional Gold mart and explorer | ✅ Complete |
 
 ## Architecture
 
@@ -32,7 +36,9 @@ flowchart LR
     D --> E[Immutable Bronze Snapshots]
     E --> F[Bronze Normalization]
     F --> G[Silver Canonical Observations]
+    E --> P[MPED Dimensional Mart]
     G --> H[Gold Macroeconomic Marts]
+    P --> H
     H --> I[DuckDB Build]
     I --> J[DQ Validation]
     J --> K[Versioned Serving DB]
@@ -50,8 +56,10 @@ flowchart LR
 - **Silver** — canonical observations with typed periods, explicit
   `calendar_basis`, explicit `is_forecast`, source-local `is_current` vintages,
   and the separate global precedence view. No silent interpolation.
-- **Gold** — analytical marts (`macro_series`, `kpi_macro`, coverage, revisions)
-  stored as directory-based Parquet datasets and loaded into a versioned DuckDB.
+- **Gold** — analytical marts (`macro_series`, `kpi_macro`, coverage, revisions,
+  relationships, conflicts, FX regimes) plus the dedicated MPED dimensional mart
+  `mped_series`, stored as directory-based Parquet datasets and loaded into a
+  versioned DuckDB.
 
 The `.duckdb` file is a disposable serving artifact, not the source of truth.
 Everything can be rebuilt from retained raw snapshots.
@@ -84,6 +92,14 @@ These rules are enforced in code and tests, not just convention:
   versioned published DB, then atomically swap only the small
   `warehouse/current.json` manifest. The active DB is never overwritten, and
   Streamlit always opens it with `read_only=True`.
+- **MPED official accounts.** Every MPED dropdown dimension is expanded to
+  explicit IDs (the `-1` "select all" sentinel is never sent). `YYYY/YYYY` labels
+  map to the platform fiscal year (`FY2024` = `2023-07-01 .. 2024-06-30`) and
+  fiscal quarters; current and constant prices stay separate. Raw `source_unit`
+  and `indicator_label` are preserved alongside canonical `unit` and an explicit
+  `scale_factor`; `N/A` / invalid cells stay `MISSING_SOURCE` /
+  `INVALID_SOURCE_VALUE` with `value=None`; `is_forecast` is
+  `period_end > vintage_date`. Latest vintage wins per full series/period key.
 
 ## Repository layout
 
@@ -102,7 +118,7 @@ These rules are enforced in code and tests, not just convention:
 │   ├── catalog.py          # source + indicator catalogs, precedence, validation
 │   ├── align.py            # fiscal-year alignment and explicit aggregation rules
 │   ├── sql_runner.py       # deterministic pure-DuckDB SQL DAG runner + checksums
-│   ├── adapters/           # base contract, snapshot store, WDI/WEO/IFS/FRED/file-drop
+│   ├── adapters/           # base contract, snapshot store, WDI/WEO/IFS/FRED/MPED/file-drop
 │   ├── pipeline/           # ingest / transform / validate / publish (Phase 3)
 │   ├── dq/                 # checks and revisions (Phase 4)
 │   ├── dashboard/          # read-only data access, filters, analytics, charts, UI helpers
@@ -115,7 +131,8 @@ These rules are enforced in code and tests, not just convention:
 │   ├── silver/             # indicator_observations/ (Parquet dataset)
 │   └── gold/               # macro_series/, kpi_macro/, coverage/, revisions/,
 │                           # rebase_events/, source_conflicts/, fx_regimes/,
-│                           # relationships/correlations/, relationships/rolling/
+│                           # relationships/correlations/, relationships/rolling/,
+│                           # mped_series/
 ├── warehouse/              # staging/ builds and published/ versioned DuckDBs
 ├── metadata/               # ingestion_runs/, source_registry/, dq_results/, pipeline_runs/
 ├── dashboard/              # Streamlit entrypoint app.py, pages/, components/ (Phase 5)
@@ -188,17 +205,34 @@ rather than partial sums, `SUM` is refused for rates/ratios/stocks, and
 `SOURCE_DEFINED` yields `AGGREGATION_NOT_DEFINED`. `year_to_period()` maps source
 year labels onto canonical periods (including fiscal `start_year` labels).
 
-Source adapters (`world_bank`, `imf` for WEO and IFS, `fred`, `file_drop`) follow
-the contract in `adapters/base.py`: discover → fetch → immutable content-addressed
-snapshot (`data/bronze/snapshots/<source_id>/<sha256><ext>` plus a metadata
-sidecar under `metadata/source_registry/snapshots/`) → parse → normalize into
-`NormalizedObservation` candidates. Numeric coercion explicitly handles
-Arabic-Indic/Persian digits, thousands/decimal separators, accounting negatives,
-and missing tokens; missing values stay missing with an explicit missingness code.
-FRED credentials are read from `FRED_API_KEY`, never logged, and redacted from
-snapshot metadata. CSV and XLSX manual file drops support bilingual column aliases,
-configurable header rows, sheets, and fiscal-year labels; file-drop specs are
-disabled templates until real files are placed in `data/incoming/<source_id>/`.
+Source adapters (`world_bank`, `imf` for WEO and IFS, `fred`, `mped`, `file_drop`)
+follow the contract in `adapters/base.py`: discover → fetch → immutable
+content-addressed snapshot (`data/bronze/snapshots/<source_id>/<sha256><ext>`
+plus a metadata sidecar under `metadata/source_registry/snapshots/`) → parse →
+normalize into `NormalizedObservation` candidates. Numeric coercion explicitly
+handles Arabic-Indic/Persian digits, thousands/decimal separators, accounting
+negatives, and missing tokens; missing values stay missing with an explicit
+missingness code. FRED credentials are read from `FRED_API_KEY`, never logged,
+and redacted from snapshot metadata. CSV and XLSX manual file drops support
+bilingual column aliases, configurable header rows, sheets, and fiscal-year
+labels; file-drop specs are disabled templates until real files are placed in
+`data/incoming/<source_id>/`.
+
+`mped` is a dedicated Tier 1 adapter for the Ministry of Planning and Economic
+Development's public analytics pages. It loads the filter option trees embedded
+in `/GrossDomestic`, `/Investment` and `/Governorate`, expands every dropdown to
+explicit IDs and posts the browser-equivalent AJAX report forms (with a
+1 request/second rate limit and retries). Discovery yields 13 resources covering
+expenditure GDP at current and constant prices (annual and quarterly), GDP by
+activity, real GDP growth, real sector growth, public investment (annual and
+quarterly) and governorate GDP for every available year, quarter and dimension.
+MPED rows bypass the catalog indicator mappings via synthetic `SourceMapping`
+records and are written straight into `gold.mped_series` from immutable MPED
+Bronze snapshots; overlapping vintages resolve to the latest
+`(vintage_date, retrieved_at, snapshot_hash)` for each
+`(series_code, freq, calendar_basis, period_start, period_end, is_forecast)`.
+The MPED source has no catalog mapping dependency, so
+`python -m egypt_macro.cli ingest --source mped` works standalone.
 
 ## Medallion schemas, SQL DAG and KPI engine (Phase 3)
 
@@ -227,9 +261,23 @@ first SQL error.
   measures: the primary `real_interest_rate = nominal_interest_rate -
   inflation` and the separately labelled `exact_ex_post_real_rate =
   ((1 + nominal/100) / (1 + inflation/100) - 1) * 100`.
+- **MPED Gold mart** — `gold.mped_series` stores long, provenance-rich MPED
+  accounts keyed by
+  `(series_code, freq, calendar_basis, period_start, period_end, is_forecast)`
+  across six datasets: `gross_domestic_expenditure` (`gdp_expenditure`),
+  `gross_domestic_activity` (`gva_at_factor_cost`), `gross_domestic_growth`
+  (`real_gdp_growth`), `gross_domestic_sector_growth` (`real_gva_growth`),
+  `investment` (`public_investment`) and `governorate` (`governorate_gdp`). Rows
+  carry `price_basis`, `metric`, `sector`, `governorate`, `region`, canonical
+  `unit`, raw `source_unit`, `scale_factor`, `value`, `is_forecast`, `base_year`,
+  `vintage_date`, `snapshot_hash`, `source_id`, `indicator_label`,
+  `source_column_name`, `missingness_code` and `source_period`. Validation adds
+  seven MPED assertions (primary key, period validity, forecast flag,
+  missingness, units, provenance, dimensions) to `sql/90_validation/`.
 - **Parquet layout** — Silver, Gold macro and Gold KPI datasets are
   Hive-partitioned (`source_id/freq/year` and `freq/calendar_basis/year`);
-  every dataset is a directory with part files.
+  every dataset is a directory with part files, including
+  `data/gold/mped_series/`.
 - **Validation & atomic publish** — `pipeline.validate` rebuilds a fresh
   DuckDB from persisted Parquet, runs the `90_validation` assertions and writes
   `metadata/dq_results/<run_id>.json` + `latest.json`. `pipeline.publish`
@@ -285,16 +333,18 @@ python -m egypt_macro.cli run
 
 | Command | What it does |
 |---|---|
-| `ingest` | Fetch enabled Tier 1 sources, register manual files, checksum payloads, create immutable Bronze snapshots. |
-| `transform` | Execute the deterministic SQL DAG and write Silver/Gold directory-based Parquet datasets. |
-| `validate` | Run DQ, coverage, source precedence and KPI-dependency validation; write `metadata/dq_results/<run_id>.json` and `latest.json`. |
-| `publish` | Revalidate, build `macro_<run_id>.duckdb`, verify read-only opening and atomically swap `warehouse/current.json`. Validation failures block publish. |
+| `ingest` | Fetch enabled Tier 1 sources (including MPED official accounts), register manual files, checksum payloads, create immutable Bronze snapshots. |
+| `transform` | Execute the deterministic SQL DAG, materialize `gold.mped_series` from retained MPED snapshots, and write Silver/Gold directory-based Parquet datasets. |
+| `validate` | Run DQ, coverage, source precedence, MPED mart and KPI-dependency validation; write `metadata/dq_results/<run_id>.json` and `latest.json`. |
+| `publish` | Revalidate, build `macro_<run_id>.duckdb` from all Gold tables (including `gold.mped_series`), verify read-only opening and atomically swap `warehouse/current.json`. Validation failures block publish. |
 | `run` | Run `ingest → transform → validate → publish` under one shared run id. |
 
 Options `--root PATH`, `--run-id ID`, `--log-level`, and `--json` are accepted
 before or after the sub-command. Ingest/run add `--vintage-date`, `--start-year`,
 `--end-year` and repeatable `--source ID`; transform/validate/run add
-`--as-of-date`.
+`--as-of-date`. Transform run records and `--json` summaries include
+`mped_series`; use `--source mped` to ingest only the 13 MPED resources, e.g.
+`python -m egypt_macro.cli ingest --source mped --vintage-date 2026-06-01`.
 
 ```bash
 python -m egypt_macro.cli run \
@@ -323,12 +373,14 @@ The dashboard is strictly read-only:
 
 1. It reads `warehouse/current.json`, validates its six required keys and
    resolves the plain `database` filename inside `warehouse/published/`.
-2. It opens that versioned DuckDB with `read_only=True`, loads all nine Gold
-   tables into memory, and closes the connection immediately.
+2. It opens that versioned DuckDB with `read_only=True`, loads all ten Gold
+   tables (including `gold.mped_series` when present) into memory, and closes
+   the connection immediately.
 3. It never writes to or replaces the active database or manifest. A missing or
    invalid manifest shows an actionable error plus the `run` command to build it.
 
-**Global sidebar filters** (shared by every page): date range (default
+**Global sidebar filters** (shared by every catalog page; the MPED Official
+Accounts explorer uses its own tab-local filters): date range (default
 `2000-01-01 → today`), frequency (annual default), calendar basis (source
 default), actual/forecast/both (actual default), indicator/domain, source
 resolution (preferred current default) and optional source override. When the
@@ -337,7 +389,8 @@ basis for the current frequency/indicator selection (ties prefer calendar) —
 `CALENDAR_YEAR` and `FISCAL_YEAR` rows are never plotted together. An empty
 indicator selection never falls back to all.
 
-**Page-level slicers** (every page): a year-range slider and an indicator
+**Page-level slicers** (catalog pages; MPED tabs provide their own year-range
+sliders): a year-range slider and an indicator
 multiselect narrow the current page without changing values, provenance or
 basis. Slicers can only narrow the global sidebar date range — never widen it —
 and stale widget selections are pruned automatically when sidebar filters
@@ -368,7 +421,21 @@ labelled)
   **Structure** (expenditure and sector composition with complete-period stacked
   charts, savings/trade ratios and sector growth) and **Comparisons & Rankings**
   (indexed GDP comparison, expenditure/sector share rankings and latest growth
-  rankings).
+  rankings). A compact **MPED official accounts — headline** section shows MPED
+  GDP at market prices (current), real GDP growth and public investment honoring
+  the global actual/forecast mode, with an explicit empty state and a link to
+  the MPED explorer.
+- **MPED Official Accounts** — dedicated read-only explorer over
+  `gold.mped_series` with tab-local filters (`mped_exp_*`, `mped_prod_*`,
+  `mped_inv_*`, `mped_gov_*`) and four tabs: **Expenditure GDP**,
+  **Production & Growth**, **Public Investment** and **Governorate GDP**. Tabs
+  provide line and indexed charts, complete-period stacked charts (expenditure
+  components; investment excludes `Total Public Investments`), a
+  latest-complete-period expenditure waterfall with imports explicitly
+  subtracted, rankings, provenance/coverage tables and a source/coverage
+  expander. The page does not inherit global sidebar filters, keeps current and
+  constant prices separate, and shows an explicit empty state when no MPED rows
+  are published.
 - **Prices & Inflation** — tabs **Inflation History** (CPI inflation line,
   annual bars, latest caption and end-of-period inflation bars), **Price Level**
   (CPI index level) and **Distribution & Rolling** (observed-only distribution
@@ -420,7 +487,7 @@ labelled)
 - Forecast bars are hatched with reduced opacity; actuals remain solid and
   forecasts explicitly labelled.
 
-**Live data coverage (verified 2026-12-21)**
+**Live data coverage (verified 2026-12-22)**
 
 Enabled live API runs (World Bank WDI, IMF WEO and FRED) ingested and
 materialized 145 indicators with 4,125 `gold.macro_series` observations, 145
@@ -431,6 +498,15 @@ IFS data could not be live-verified. `NOMINAL_INTEREST_RATE` and
 `FOREIGN_RESERVES_USD` had no live observations from the enabled APIs in that
 run; the dashboard renders explicit empty states for those series and for the
 nominal-dependent real-interest-rate charts rather than fabricating values.
+
+MPED official accounts were live-verified on 2026-12-22 in an isolated project
+root with `ingest --source mped --vintage-date 2026-06-01`: 13 immutable JSON
+snapshots from the three MPED analytics pages produced 25,490
+`gold.mped_series` rows across 1,170 series (19,352 observed, 6,138 explicit
+`MISSING_SOURCE`, 190 rows marked forecast at that vintage, periods from
+1981-07-01 to 2026-06-30). All 58 validation checks passed and publish built a
+10-table Gold DuckDB; both the populated MPED explorer and the GDP headline
+section rendered against it without errors.
 
 **Presentation rules**
 
@@ -455,7 +531,8 @@ nominal-dependent real-interest-rate charts rather than fabricating values.
 Tier 1 ingestion; manual CSV/XLSX; 2000–present; Bronze/Silver/Gold;
 directory-based Parquet datasets; DuckDB serving; current-vintage resolution;
 revision tracking; core KPIs; DQ; coverage badges; read-only Streamlit;
-atomic publishing; pure-SQL runner CLI.
+atomic publishing; pure-SQL runner CLI; MPED official accounts dimensional mart
+and explorer.
 
 ### V1.1
 
@@ -500,6 +577,8 @@ scraping; automated causal inference; ML forecasting as a core dependency.
 - [x] IMF WEO works.
 - [x] IMF IFS/DataMapper adapter exists (supplementary).
 - [x] FRED works when configured.
+- [x] MPED official accounts work across all three pages and 13 resources.
+- [x] MPED dropdown dimensions are expanded to explicit IDs (never `-1`).
 - [x] Manual CSV/XLSX works.
 - [x] Retries/rate limits work.
 - [x] SHA-256 hashes are recorded.
@@ -516,6 +595,7 @@ scraping; automated causal inference; ML forecasting as a core dependency.
 - [x] Global preferred resolution is separate.
 - [x] Gold preserves `calendar_basis`.
 - [x] Gold preserves `is_forecast`.
+- [x] `gold.mped_series` preserves MPED dimensions, raw/canonical units, scale, base year and provenance.
 - [x] Parquet is independently queryable.
 
 ### Time-series correctness
@@ -588,6 +668,7 @@ scraping; automated causal inference; ML forecasting as a core dependency.
 - [x] GDP, Prices, Financial, Labor & Society and Indicator Explorer pages load and respond to slicers.
 - [x] Overview shows grouped snapshot KPI cards with no detailed charts and links to every page.
 - [x] Bar, ranking, stacked, indexed, heatmap, waterfall and scatter-trendline charts follow completeness and forecast rules.
+- [x] MPED headline section and MPED Official Accounts explorer load in empty and populated states.
 
 ### Reproducibility
 
@@ -626,9 +707,9 @@ indicators.
 
 ## Data sources and licensing
 
-Tier 1 automated sources: World Bank WDI, IMF WEO, IMF IFS/DataMapper, FRED.
-Tier 2/3 pluggable or file-drop sources: Central Bank of Egypt, CAPMAS, Ministry
-of Finance, BIS, UN Comtrade. Every adapter records source URL,
+Tier 1 automated sources: World Bank WDI, IMF WEO, IMF IFS/DataMapper, FRED,
+MPED official accounts. Tier 2/3 pluggable or file-drop sources: Central Bank of
+Egypt, CAPMAS, Ministry of Finance, BIS, UN Comtrade. Every adapter records source URL,
 retrieval timestamp, license/terms URL where known, attribution requirements,
 redistribution status, and raw snapshot checksum. Public accessibility is not
 treated as unrestricted redistribution. No API key is ever committed.

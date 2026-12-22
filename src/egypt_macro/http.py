@@ -189,7 +189,7 @@ class RateLimiter:
 
 
 class HttpClient:
-    """Synchronous GET client with retry, rate limiting, and redacted logging.
+    """Synchronous GET/POST client with retry, rate limiting, and redacted logging.
 
     Parameters ``clock``, ``sleep``, ``transport`` and ``logger`` exist for
     deterministic tests: production callers rely on the defaults.
@@ -257,7 +257,27 @@ class HttpClient:
         source_id: str | None = None,
     ) -> HttpResponse:
         """GET ``url`` with retry and rate limiting; return raw bytes + metadata."""
-        return self._retrying(self._get_once, url, params, headers, source_id)
+        return self._retrying(self._request_once, "GET", url, params, None, None, headers, source_id)
+
+    def post(
+        self,
+        url: str,
+        *,
+        data: Mapping[str, Any] | None = None,
+        json: Any | None = None,
+        params: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+        source_id: str | None = None,
+    ) -> HttpResponse:
+        """POST ``url`` with retry and rate limiting; return raw bytes + metadata.
+
+        ``data`` is form-encoded (repeated keys for list values are preserved,
+        e.g. ``years[]=49&years[]=48``), while ``json`` sends a JSON body.  Only
+        one of the two should be supplied.
+        """
+        if data is not None and json is not None:
+            raise ValueError("post() accepts either data or json, not both")
+        return self._retrying(self._request_once, "POST", url, params, data, json, headers, source_id)
 
     # -- internals --------------------------------------------------------
 
@@ -267,10 +287,13 @@ class HttpClient:
             return exc.retryable
         return isinstance(exc, httpx.TransportError)
 
-    def _get_once(
+    def _request_once(
         self,
+        method: str,
         url: str,
         params: Mapping[str, Any] | None,
+        data: Mapping[str, Any] | None,
+        json_body: Any | None,
         headers: Mapping[str, str] | None,
         source_id: str | None,
     ) -> HttpResponse:
@@ -282,13 +305,21 @@ class HttpClient:
         if headers:
             request_headers.update({str(k): str(v) for k, v in headers.items()})
 
+        request_kwargs: dict[str, Any] = {"params": params, "headers": request_headers}
+        if method == "POST":
+            if json_body is not None:
+                request_kwargs["json"] = json_body
+            elif data is not None:
+                request_kwargs["data"] = data
+
         started = self._clock()
         try:
-            response = self._client.get(url, params=params, headers=request_headers)
+            response = self._client.request(method, url, **request_kwargs)
         except httpx.HTTPError as exc:
             elapsed = self._clock() - started
             self._logger.warning(
-                "http_error method=GET url=%s source_id=%s elapsed=%.3fs error=%s",
+                "http_error method=%s url=%s source_id=%s elapsed=%.3fs error=%s",
+                method,
                 redact_url(str(exc.request.url) if exc.request is not None else url),
                 source_id or "-",
                 elapsed,
@@ -303,7 +334,8 @@ class HttpClient:
 
         if response.status_code >= 400:
             self._logger.warning(
-                "http_response method=GET url=%s status=%d bytes=%d elapsed=%.3fs source_id=%s",
+                "http_response method=%s url=%s status=%d bytes=%d elapsed=%.3fs source_id=%s",
+                method,
                 safe_url,
                 response.status_code,
                 size,
@@ -318,7 +350,8 @@ class HttpClient:
             )
 
         self._logger.info(
-            "http_response method=GET url=%s status=%d bytes=%d elapsed=%.3fs source_id=%s sha256=%s",
+            "http_response method=%s url=%s status=%d bytes=%d elapsed=%.3fs source_id=%s sha256=%s",
+            method,
             safe_url,
             response.status_code,
             size,

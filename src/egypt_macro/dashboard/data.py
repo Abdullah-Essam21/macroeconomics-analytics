@@ -68,6 +68,9 @@ _ORDER_BY: dict[str, str] = {
         "relationship_name, freq, calendar_basis, is_forecast, "
         "window_periods, window_end"
     ),
+    "mped_series": (
+        "dataset, metric, sector, freq, calendar_basis, period_end, is_forecast"
+    ),
 }
 
 _TABLE_ATTRIBUTES: dict[str, str] = {
@@ -80,6 +83,7 @@ _TABLE_ATTRIBUTES: dict[str, str] = {
     "source_conflicts": "source_conflicts",
     "relationship_correlations": "relationship_correlations",
     "relationship_rolling_correlations": "relationship_rolling",
+    "mped_series": "mped_series",
 }
 
 
@@ -102,6 +106,7 @@ class PublishedSnapshot:
     source_conflicts: pl.DataFrame
     relationship_correlations: pl.DataFrame
     relationship_rolling: pl.DataFrame
+    mped_series: pl.DataFrame
     table_row_counts: dict[str, int]
 
 
@@ -274,6 +279,7 @@ def load_published_snapshot(paths: Paths | None = None) -> PublishedSnapshot:
         source_conflicts=frames["source_conflicts"],
         relationship_correlations=frames["relationship_correlations"],
         relationship_rolling=frames["relationship_rolling_correlations"],
+        mped_series=frames["mped_series"],
         table_row_counts=row_counts,
     )
 

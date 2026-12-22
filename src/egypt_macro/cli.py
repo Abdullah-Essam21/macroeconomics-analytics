@@ -12,6 +12,9 @@ Every invocation propagates a single ``run_id`` through every stage it runs.
 The CLI writes a pipeline run record (``metadata/pipeline_runs/<run_id>.json``)
 with the command, run id, config version, git commit, options and per-stage
 summaries.  Validation or publish failures exit non-zero and never publish.
+Ingest includes the MPED official accounts Tier 1 source; transform
+materializes ``gold.mped_series`` from retained MPED snapshots and reports
+``mped_series`` in its summary.
 """
 
 from __future__ import annotations
@@ -147,10 +150,11 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_parser = subparsers.add_parser(
         "ingest",
         parents=[common],
-        help="Fetch Tier 1 sources and register manual files as immutable Bronze snapshots.",
+        help="Fetch Tier 1 sources (including MPED) and register manual files as immutable Bronze snapshots.",
         description=(
-            "Fetch Tier 1 sources, register manual incoming files, checksum payloads and "
-            "create immutable Bronze snapshots."
+            "Fetch Tier 1 sources (including the MPED official accounts source), "
+            "register manual incoming files, checksum payloads and create immutable "
+            "Bronze snapshots."
         ),
     )
     _add_ingest_options(ingest_parser)
@@ -158,10 +162,10 @@ def build_parser() -> argparse.ArgumentParser:
     transform_parser = subparsers.add_parser(
         "transform",
         parents=[common],
-        help="Execute the SQL DAG to produce Silver and Gold Parquet datasets.",
+        help="Execute the SQL DAG and materialize Silver/Gold Parquet datasets (including gold.mped_series).",
         description=(
-            "Execute the deterministic SQL DAG, produce Silver and Gold tables and write "
-            "directory-based Parquet datasets."
+            "Execute the deterministic SQL DAG, materialize gold.mped_series from MPED "
+            "snapshots, and write Silver and Gold directory-based Parquet datasets."
         ),
     )
     _add_as_of_option(transform_parser)
@@ -352,6 +356,7 @@ def _stage_transform(
         "macro_series": result.macro_series,
         "kpi_macro": result.kpi_macro,
         "coverage": result.coverage,
+        "mped_series": result.mped_series,
         "revisions": result.revisions,
         "rebase_events": result.rebase_events,
         "source_conflicts": result.source_conflicts,
@@ -428,7 +433,8 @@ def _stage_line(name: str, entry: dict[str, Any]) -> str:
             f"observations={summary.get('observations', 0)} "
             f"macro_series={summary.get('macro_series', 0)} "
             f"kpi_macro={summary.get('kpi_macro', 0)} "
-            f"coverage={summary.get('coverage', 0)}"
+            f"coverage={summary.get('coverage', 0)} "
+            f"mped_series={summary.get('mped_series', 0)}"
         )
     elif name == "validate":
         detail = (

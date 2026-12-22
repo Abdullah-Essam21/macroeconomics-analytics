@@ -1622,6 +1622,247 @@ WITH checks AS (
                OR c.yellow_max_days IS DISTINCT FROM ft.yellow_max_days
         ), 0),
         'Coverage freshness thresholds must match configured ops thresholds and be ordered'
+
+    UNION ALL
+
+    SELECT
+        'gold_mped_duplicate_pk',
+        'gold',
+        COALESCE((
+            SELECT COUNT(*)
+            FROM (
+                SELECT 1
+                FROM gold.mped_series
+                GROUP BY
+                    series_code,
+                    freq,
+                    calendar_basis,
+                    period_start,
+                    period_end,
+                    is_forecast
+                HAVING COUNT(*) > 1
+            ) AS d
+        ), 0),
+        'gold.mped_series primary key must be unique'
+
+    UNION ALL
+
+    SELECT
+        'gold_mped_period_validity',
+        'gold',
+        COALESCE((
+            SELECT COUNT(*)
+            FROM gold.mped_series AS m
+            WHERE m.period_start IS NULL
+               OR m.period_end IS NULL
+               OR m.period_start > m.period_end
+               OR m.fiscal_year IS NULL
+               OR NOT (
+                    (m.freq = 'ANNUAL' AND m.calendar_basis = 'FISCAL_YEAR')
+                    OR (m.freq = 'QUARTERLY' AND m.calendar_basis = 'FISCAL_QUARTER')
+               )
+               OR (
+                    m.freq = 'ANNUAL'
+                    AND (
+                        m.period_start <> make_date(m.fiscal_year - 1, 7, 1)
+                        OR m.period_end <> make_date(m.fiscal_year, 6, 30)
+                        OR m.quarter IS NOT NULL
+                    )
+               )
+               OR (
+                    m.freq = 'QUARTERLY'
+                    AND (
+                        m.quarter IS NULL
+                        OR m.quarter NOT IN (1, 2, 3, 4)
+                        OR EXTRACT(MONTH FROM m.period_end) NOT IN (3, 6, 9, 12)
+                        OR m.period_end <> last_day(m.period_end)
+                        OR m.period_start <> CAST(
+                            date_trunc('month', m.period_end) - INTERVAL 2 MONTH AS DATE
+                        )
+                        OR m.fiscal_year <> CASE
+                            WHEN EXTRACT(MONTH FROM m.period_end) >= 7
+                                THEN CAST(EXTRACT(YEAR FROM m.period_end) AS INTEGER) + 1
+                            ELSE CAST(EXTRACT(YEAR FROM m.period_end) AS INTEGER)
+                        END
+                        OR m.quarter <> CASE EXTRACT(MONTH FROM m.period_end)
+                            WHEN 9 THEN 1
+                            WHEN 12 THEN 2
+                            WHEN 3 THEN 3
+                            WHEN 6 THEN 4
+                        END
+                    )
+               )
+        ), 0),
+        'MPED fiscal-year and fiscal-quarter periods must preserve exact bounds'
+
+    UNION ALL
+
+    SELECT
+        'gold_mped_forecast_flag',
+        'gold',
+        COALESCE((
+            SELECT COUNT(*)
+            FROM gold.mped_series AS m
+            WHERE m.vintage_date IS NULL
+               OR m.is_forecast IS NULL
+               OR m.is_forecast <> (m.period_end > m.vintage_date)
+        ), 0),
+        'MPED forecast flags must be explicit and derived from period end vs vintage'
+
+    UNION ALL
+
+    SELECT
+        'gold_mped_missingness',
+        'gold',
+        COALESCE((
+            SELECT COUNT(*)
+            FROM gold.mped_series AS m
+            WHERE m.missingness_code NOT IN (
+                    'OBSERVED',
+                    'MISSING_SOURCE',
+                    'NOT_APPLICABLE',
+                    'NOT_PUBLISHED',
+                    'SUPPRESSED',
+                    'INVALID_SOURCE_VALUE',
+                    'PARSE_ERROR',
+                    'FORECAST_NOT_AVAILABLE',
+                    'AGGREGATION_NOT_DEFINED'
+                  )
+               OR (m.missingness_code = 'OBSERVED' AND m.value IS NULL)
+               OR (m.missingness_code <> 'OBSERVED' AND m.value IS NOT NULL)
+        ), 0),
+        'MPED values are present iff observed and missingness codes are from the taxonomy'
+
+    UNION ALL
+
+    SELECT
+        'gold_mped_units',
+        'gold',
+        COALESCE((
+            SELECT COUNT(*)
+            FROM gold.mped_series AS m
+            WHERE m.unit IS NULL
+               OR m.unit NOT IN ('EGP', 'percent')
+               OR m.source_unit IS NULL
+               OR trim(m.source_unit) = ''
+               OR m.scale_factor IS NULL
+               OR (
+                    m.unit = 'EGP'
+                    AND NOT (
+                        (
+                            trim(replace(replace(m.source_unit, chr(13), ''), chr(10), '')) = 'Billion EGP'
+                            AND m.scale_factor = 1000000000.0
+                        )
+                        OR (
+                            trim(replace(replace(m.source_unit, chr(13), ''), chr(10), '')) = 'Million EGP'
+                            AND m.scale_factor = 1000000.0
+                        )
+                        OR (
+                            trim(replace(replace(m.source_unit, chr(13), ''), chr(10), '')) = 'One thousand EGP'
+                            AND m.scale_factor = 1000.0
+                        )
+                    )
+                  )
+               OR (
+                    m.unit = 'percent'
+                    AND NOT (
+                        trim(replace(replace(m.source_unit, chr(13), ''), chr(10), '')) = '%'
+                        AND m.scale_factor = 1.0
+                    )
+                  )
+        ), 0),
+        'MPED source units must map to canonical unit and explicit scale factor'
+
+    UNION ALL
+
+    SELECT
+        'gold_mped_provenance',
+        'gold',
+        COALESCE((
+            SELECT COUNT(*)
+            FROM gold.mped_series AS m
+            WHERE m.series_code IS NULL
+               OR trim(m.series_code) = ''
+               OR m.source_id IS NULL
+               OR trim(m.source_id) = ''
+               OR m.snapshot_hash IS NULL
+               OR trim(m.snapshot_hash) = ''
+               OR m.indicator_label IS NULL
+               OR trim(m.indicator_label) = ''
+               OR m.source_column_name IS NULL
+               OR trim(m.source_column_name) = ''
+               OR m.source_period IS NULL
+               OR trim(m.source_period) = ''
+               OR m.vintage_date IS NULL
+        ), 0),
+        'MPED rows must carry non-empty provenance and vintage metadata'
+
+    UNION ALL
+
+    SELECT
+        'gold_mped_dimensions',
+        'gold',
+        COALESCE((
+            SELECT COUNT(*)
+            FROM gold.mped_series AS m
+            WHERE m.dataset IS NULL
+               OR m.metric IS NULL
+               OR m.price_basis IS NULL
+               OR m.sector IS NULL
+               OR trim(m.sector) = ''
+               OR m.price_basis NOT IN ('current', 'constant')
+               OR NOT (
+                    (
+                        m.dataset = 'gross_domestic_expenditure'
+                        AND m.metric = 'gdp_expenditure'
+                        AND m.price_basis IN ('current', 'constant')
+                    )
+                    OR (
+                        m.dataset = 'gross_domestic_activity'
+                        AND m.metric = 'gva_at_factor_cost'
+                        AND m.price_basis = 'current'
+                    )
+                    OR (
+                        m.dataset = 'gross_domestic_growth'
+                        AND m.metric = 'real_gdp_growth'
+                        AND m.price_basis = 'constant'
+                    )
+                    OR (
+                        m.dataset = 'gross_domestic_sector_growth'
+                        AND m.metric = 'real_gva_growth'
+                        AND m.price_basis = 'constant'
+                    )
+                    OR (
+                        m.dataset = 'investment'
+                        AND m.metric = 'public_investment'
+                        AND m.price_basis = 'current'
+                    )
+                    OR (
+                        m.dataset = 'governorate'
+                        AND m.metric = 'governorate_gdp'
+                        AND m.price_basis = 'current'
+                    )
+               )
+               OR (
+                    m.dataset = 'governorate'
+                    AND (
+                        m.governorate IS NULL
+                        OR trim(m.governorate) = ''
+                        OR m.region IS NULL
+                        OR trim(m.region) = ''
+                    )
+               )
+               OR (
+                    m.dataset <> 'governorate'
+                    AND (m.governorate IS NOT NULL OR m.region IS NOT NULL)
+               )
+               OR (m.freq = 'ANNUAL' AND m.quarter IS NOT NULL)
+               OR (
+                    m.freq = 'QUARTERLY'
+                    AND (m.quarter IS NULL OR m.quarter NOT IN (1, 2, 3, 4))
+               )
+        ), 0),
+        'MPED dataset/metric/price-basis, geography and quarter dimensions must be consistent'
 )
 SELECT
     check_name,

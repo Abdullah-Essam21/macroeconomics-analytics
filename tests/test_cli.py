@@ -298,6 +298,7 @@ def test_individual_commands_share_run_id_and_emit_human_output(
         "gold.source_conflicts": 0,
         "gold.relationship_correlations": 1,
         "gold.relationship_rolling_correlations": 1,
+        "gold.mped_series": 0,
     }
 
 

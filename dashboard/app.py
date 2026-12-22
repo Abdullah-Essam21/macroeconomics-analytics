@@ -57,6 +57,7 @@ PAGE_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         (
             ("pages/1_GDP_and_National_Accounts.py", "GDP & National Accounts"),
             ("pages/2_Prices_and_Inflation.py", "Prices & Inflation"),
+            ("pages/9_MPED_Official_Accounts.py", "MPED Official Accounts"),
         ),
     ),
     (

@@ -236,6 +236,70 @@ def test_retry_exhaustion_raises_last_error() -> None:
     assert excinfo.value.body_preview == "server error"
 
 
+def test_post_sends_form_data_with_repeated_keys() -> None:
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(200, content=b'{"ok": true}')
+
+    client = HttpClient(
+        _settings(),
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+    )
+    with client:
+        response = client.post(
+            "https://example.test/report",
+            data={"years[]": ["49", "48"], "sectors[]": ["33"]},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+            source_id="mped",
+        )
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    request = seen_requests[0]
+    assert request.method == "POST"
+    assert request.headers["x-requested-with"] == "XMLHttpRequest"
+    assert request.headers["user-agent"] == "egypt-macro-platform-test/1.0"
+    body = request.content.decode()
+    assert "years%5B%5D=49" in body
+    assert "years%5B%5D=48" in body
+    assert "sectors%5B%5D=33" in body
+
+
+def test_post_sends_json_body_and_retries() -> None:
+    attempts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(1)
+        if len(attempts) == 1:
+            return httpx.Response(503, text="busy")
+        assert request.headers["content-type"].startswith("application/json")
+        return httpx.Response(200, content=b"[]")
+
+    client = HttpClient(
+        _settings(max_retries=3),
+        transport=httpx.MockTransport(handler),
+        sleep=lambda _: None,
+    )
+    with client:
+        response = client.post("https://example.test/report", json={"a": 1})
+
+    assert response.content == b"[]"
+    assert len(attempts) == 2
+
+
+def test_post_rejects_data_and_json_together() -> None:
+    client = HttpClient(
+        _settings(),
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"[]")),
+        sleep=lambda _: None,
+    )
+    with client, pytest.raises(ValueError):
+        client.post("https://example.test/report", data={"a": "1"}, json={"a": 1})
+
+
 def test_request_logging_never_leaks_secrets() -> None:
     logger, handler = _capturing_logger()
 

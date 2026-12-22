@@ -38,6 +38,8 @@ from egypt_macro.pipeline.transform import (
     GOLD_KPI_SCHEMA,
     GOLD_MACRO_COLUMNS,
     GOLD_MACRO_SCHEMA,
+    GOLD_MPED_COLUMNS,
+    GOLD_MPED_SCHEMA,
     GOLD_REBASE_COLUMNS,
     GOLD_REBASE_SCHEMA,
     GOLD_RELATIONSHIP_COLUMNS,
@@ -398,6 +400,12 @@ def load_validation_database(
             paths.gold_fx_regimes,
             GOLD_FX_REGIME_COLUMNS,
             GOLD_FX_REGIME_SCHEMA,
+        ),
+        (
+            "gold.mped_series",
+            paths.gold_mped_series,
+            GOLD_MPED_COLUMNS,
+            GOLD_MPED_SCHEMA,
         ),
     ]
     frames: dict[str, pl.DataFrame] = {}

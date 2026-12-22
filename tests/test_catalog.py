@@ -168,6 +168,7 @@ def test_real_configs_load_and_validate() -> None:
         "ministry_finance",
         "bis",
         "un_comtrade",
+        "mped",
     }
     assert len(indicators.indicators) == 149
     expected_core = {

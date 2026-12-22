@@ -445,9 +445,10 @@ def test_repo_sql_dag_runs_cleanly_on_empty_database() -> None:
         "30_gold/020_relationships.sql",
         "30_gold/025_source_conflicts.sql",
         "30_gold/030_coverage.sql",
+        "30_gold/035_mped_series.sql",
         "90_validation/001_assertions.sql",
     ]
-    assert con.execute("SELECT COUNT(*) FROM ops.sql_script_runs").fetchone()[0] == 17
+    assert con.execute("SELECT COUNT(*) FROM ops.sql_script_runs").fetchone()[0] == 18
     checks = con.execute(
         "SELECT check_name, passed, violations FROM ops.validation_results"
     ).fetchall()
@@ -471,6 +472,7 @@ def test_repo_sql_dag_runs_cleanly_on_empty_database() -> None:
         "rebase_events",
         "source_conflicts",
         "fx_regimes",
+        "mped_series",
     } <= gold_tables
     con.close()
 

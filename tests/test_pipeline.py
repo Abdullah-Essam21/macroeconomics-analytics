@@ -53,7 +53,7 @@ def _make_env(
 
     sources_path = tmp_path / "config" / "sources.yaml"
     data = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
-    for source_id in ("world_bank_wdi", "imf_weo", "imf_ifs"):
+    for source_id in ("world_bank_wdi", "imf_weo", "imf_ifs", "mped"):
         data["sources"][source_id]["enabled"] = False
     data["sources"]["fred"]["enabled"] = enable_fred
 
@@ -605,6 +605,7 @@ def test_publish_creates_versioned_db_and_atomic_manifest(tmp_path: Path) -> Non
         "gold.rebase_events": 0,
         "gold.source_conflicts": 0,
         "gold.fx_regimes": 15,
+        "gold.mped_series": 0,
     }
     assert result.git_commit == "unknown"  # temp root is not a git repository
 
@@ -650,6 +651,7 @@ def test_publish_creates_versioned_db_and_atomic_manifest(tmp_path: Path) -> Non
             "rebase_events",
             "source_conflicts",
             "fx_regimes",
+            "mped_series",
         }
         assert con.execute("SELECT COUNT(*) FROM gold.macro_series").fetchone()[0] == 8
         assert con.execute("SELECT COUNT(*) FROM gold.kpi_macro").fetchone()[0] == 5
@@ -960,6 +962,7 @@ def test_phase4_revision_base_year_validation_and_publish(tmp_path: Path) -> Non
         "gold.rebase_events": 0,
         "gold.source_conflicts": 0,
         "gold.fx_regimes": 15,
+        "gold.mped_series": 0,
     }
 
     con = duckdb.connect(str(published.database_path), read_only=True)

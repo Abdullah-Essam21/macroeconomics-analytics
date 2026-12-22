@@ -157,6 +157,15 @@ def _raw_row_frame(
         series_code = row.get("series_code")
         if series_code is None:
             series_code = mapping.source_series_code
+        row_period = row.get("source_period")
+        if row_period is None:
+            row_period = row.get("period_label")
+        row_frequency = row.get("source_frequency")
+        if row_frequency is None:
+            row_frequency = mapping.source_frequency.value
+        row_unit = row.get("source_unit")
+        if row_unit is None:
+            row_unit = mapping.source_unit
         status = row.get("obs_status")
         output.append(
             {
@@ -164,11 +173,11 @@ def _raw_row_frame(
                 "source_id": snapshot.source_id,
                 "source_series_code": _as_text(series_code),
                 "source_series_name": _as_text(row.get("source_series_name")),
-                "source_period": _as_text(row.get("period_label")),
-                "source_frequency": mapping.source_frequency.value,
+                "source_period": _as_text(row_period),
+                "source_frequency": _as_text(row_frequency),
                 "source_value": _as_text(row.get("raw_value")),
                 "source_column_name": _as_text(row.get("source_column_name")),
-                "source_unit": mapping.source_unit,
+                "source_unit": _as_text(row_unit),
                 "source_status": _as_text(status) if status not in (None, "") else None,
                 "source_vintage_date": vintage_date,
                 "raw_row_hash": row_hash(dict(row)),

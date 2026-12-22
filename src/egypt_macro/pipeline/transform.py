@@ -63,6 +63,8 @@ __all__ = [
     "GOLD_KPI_SCHEMA",
     "GOLD_MACRO_COLUMNS",
     "GOLD_MACRO_SCHEMA",
+    "GOLD_MPED_COLUMNS",
+    "GOLD_MPED_SCHEMA",
     "GOLD_REBASE_COLUMNS",
     "GOLD_REBASE_SCHEMA",
     "GOLD_RELATIONSHIP_COLUMNS",
@@ -197,6 +199,64 @@ GOLD_MACRO_SCHEMA: dict[str, Any] = {
     "vintage_date": pl.Date,
     "is_forecast": pl.Boolean,
     "base_year": pl.Int64,
+}
+
+GOLD_MPED_COLUMNS: list[str] = [
+    "series_code",
+    "dataset",
+    "freq",
+    "calendar_basis",
+    "period_start",
+    "period_end",
+    "fiscal_year",
+    "quarter",
+    "price_basis",
+    "metric",
+    "sector",
+    "governorate",
+    "region",
+    "unit",
+    "source_unit",
+    "scale_factor",
+    "value",
+    "is_forecast",
+    "base_year",
+    "vintage_date",
+    "snapshot_hash",
+    "source_id",
+    "indicator_label",
+    "source_column_name",
+    "missingness_code",
+    "source_period",
+]
+
+GOLD_MPED_SCHEMA: dict[str, Any] = {
+    "series_code": pl.String,
+    "dataset": pl.String,
+    "freq": pl.String,
+    "calendar_basis": pl.String,
+    "period_start": pl.Date,
+    "period_end": pl.Date,
+    "fiscal_year": pl.Int64,
+    "quarter": pl.Int64,
+    "price_basis": pl.String,
+    "metric": pl.String,
+    "sector": pl.String,
+    "governorate": pl.String,
+    "region": pl.String,
+    "unit": pl.String,
+    "source_unit": pl.String,
+    "scale_factor": pl.Float64,
+    "value": pl.Float64,
+    "is_forecast": pl.Boolean,
+    "base_year": pl.Int64,
+    "vintage_date": pl.Date,
+    "snapshot_hash": pl.String,
+    "source_id": pl.String,
+    "indicator_label": pl.String,
+    "source_column_name": pl.String,
+    "missingness_code": pl.String,
+    "source_period": pl.String,
 }
 
 GOLD_KPI_COLUMNS: list[str] = [
@@ -573,6 +633,7 @@ class TransformResult:
     macro_series: int
     kpi_macro: int
     coverage: int
+    mped_series: int
     revisions: int
     rebase_events: int
     source_conflicts: int
@@ -870,6 +931,10 @@ def normalize_snapshots(
                     "skip snapshot metadata for unknown source %r: %s", source_id, metadata_path
                 )
                 continue
+            if source.adapter == "mped":
+                # The official MPED matrices are dimensionally distinct from
+                # catalog indicators and are built into gold.mped_series.
+                continue
             resolved = _resolve_mapping(meta, source, indicators)
             if resolved is None:
                 active_logger.warning(
@@ -911,6 +976,85 @@ def normalize_snapshots(
                 adapter.close()
 
     return [observations[key] for key in sorted(observations)]
+
+
+def _build_mped_series(
+    paths: Paths,
+    sources: SourceCatalog,
+    *,
+    log: Any | None = None,
+) -> pl.DataFrame:
+    """Build ``gold.mped_series`` rows from immutable MPED Bronze snapshots.
+
+    MPED matrices are parsed directly into dimensional Gold rows by the
+    dedicated adapter; every unique series/period keeps only its latest
+    vintage (ties broken by retrieval timestamp and snapshot hash).
+    """
+    active_logger = log or logger
+    metadata_root = paths.metadata_source_registry / "snapshots"
+    if not metadata_root.is_dir():
+        return _frame([], GOLD_MPED_SCHEMA)
+
+    metadata_files = sorted(
+        (path for path in metadata_root.rglob("*.json") if path.is_file()),
+        key=lambda item: item.as_posix(),
+    )
+    adapters: dict[str, Any] = {}
+    winners: dict[tuple[Any, ...], tuple[tuple[Any, ...], dict[str, Any]]] = {}
+    try:
+        for metadata_path in metadata_files:
+            meta = read_json(metadata_path)
+            if not isinstance(meta, dict):
+                continue
+            source_id = meta.get("source_id")
+            source = sources.sources.get(source_id) if isinstance(source_id, str) else None
+            if source is None or source.adapter != "mped":
+                continue
+            try:
+                snapshot = _snapshot_from_metadata(meta, source, paths)
+            except (OSError, KeyError, ValueError) as exc:
+                active_logger.warning(
+                    "skip MPED snapshot metadata %s: %s", metadata_path, exc
+                )
+                continue
+            adapter = adapters.get(source.source_id)
+            if adapter is None:
+                adapter = get_adapter(source, http=object(), paths=paths)
+                adapters[source.source_id] = adapter
+            try:
+                rows = adapter.parse(snapshot)
+            except AdapterError as exc:
+                active_logger.warning(
+                    "skip MPED snapshot %s during parsing: %s",
+                    snapshot.snapshot_id,
+                    exc,
+                )
+                continue
+            for row in rows:
+                record = {column: row.get(column) for column in GOLD_MPED_COLUMNS}
+                key = (
+                    record["series_code"],
+                    record["freq"],
+                    record["calendar_basis"],
+                    record["period_start"],
+                    record["period_end"],
+                    record["is_forecast"],
+                )
+                rank = (
+                    record["vintage_date"],
+                    snapshot.retrieved_at,
+                    record["snapshot_hash"] or snapshot.sha256,
+                )
+                existing = winners.get(key)
+                if existing is None or rank >= existing[0]:
+                    winners[key] = (rank, record)
+    finally:
+        for adapter in adapters.values():
+            with contextlib.suppress(Exception):  # pragma: no cover - defensive cleanup
+                adapter.close()
+
+    ordered = [winners[key][1] for key in sorted(winners, key=lambda item: tuple(str(p) for p in item))]
+    return _frame(ordered, GOLD_MPED_SCHEMA)
 
 
 # ---------------------------------------------------------------------------
@@ -1049,6 +1193,11 @@ def transform(
         resolved_indicators,
         log=active_logger,
     )
+    mped_frame = _build_mped_series(
+        resolved_paths,
+        resolved_sources,
+        log=active_logger,
+    )
     observations_df = observations_frame(observations)
     dimensions = build_dimension_frames(resolved_sources, resolved_indicators, observations)
     bronze_registry = read_optional_dataset(resolved_paths.bronze_snapshot_registry)
@@ -1081,6 +1230,14 @@ def transform(
             stages=["00_bootstrap", "10_bronze", "20_silver", "30_gold"],
         )
         runner.run(con, run_id=resolved_run_id, pre_hooks=hooks)
+        if mped_frame.height > 0:
+            _insert_frame(
+                con,
+                "_gold_mped_frame",
+                mped_frame,
+                "gold.mped_series",
+                GOLD_MPED_COLUMNS,
+            )
 
         silver_df = con.execute(
             f"SELECT {', '.join(OBSERVATION_COLUMNS)}, created_at "
@@ -1095,6 +1252,12 @@ def transform(
             f"SELECT {', '.join(GOLD_KPI_COLUMNS)} "
             "FROM gold.kpi_macro "
             "ORDER BY freq, calendar_basis, period_start, is_forecast"
+        ).pl()
+        mped_df = con.execute(
+            f"SELECT {', '.join(GOLD_MPED_COLUMNS)} "
+            "FROM gold.mped_series "
+            "ORDER BY dataset, metric, sector, freq, calendar_basis, period_start, "
+            "is_forecast, governorate, region"
         ).pl()
         coverage_df = con.execute(
             f"SELECT {', '.join(GOLD_COVERAGE_COLUMNS)} "
@@ -1142,6 +1305,7 @@ def transform(
         "silver_observations": resolved_paths.silver_observations,
         "gold_macro_series": resolved_paths.gold_macro_series,
         "gold_kpi_macro": resolved_paths.gold_kpi_macro,
+        "gold_mped_series": resolved_paths.gold_mped_series,
         "gold_coverage": resolved_paths.gold_coverage,
         "gold_relationship_correlations": resolved_paths.gold_relationship_correlations,
         "gold_relationship_rolling": resolved_paths.gold_relationship_rolling,
@@ -1166,6 +1330,7 @@ def transform(
         resolved_paths.gold_kpi_macro,
         partition_by=["freq", "calendar_basis", "year"],
     )
+    write_dataset(mped_df, resolved_paths.gold_mped_series)
     write_dataset(coverage_df, resolved_paths.gold_coverage)
     write_dataset(relationships_df, resolved_paths.gold_relationship_correlations)
     write_dataset(rolling_df, resolved_paths.gold_relationship_rolling)
@@ -1190,6 +1355,7 @@ def transform(
         macro_series=macro_df.height,
         kpi_macro=kpi_df.height,
         coverage=coverage_df.height,
+        mped_series=mped_df.height,
         revisions=revisions_df.height,
         rebase_events=rebase_df.height,
         source_conflicts=conflicts_df.height,

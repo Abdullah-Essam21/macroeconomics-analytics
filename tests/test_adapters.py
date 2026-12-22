@@ -14,6 +14,7 @@ from egypt_macro.adapters import (
     FileDropAdapter,
     FredAdapter,
     ImfAdapter,
+    MpedAdapter,
     WorldBankAdapter,
     get_adapter,
 )
@@ -1383,6 +1384,7 @@ def test_adapter_registry() -> None:
     assert isinstance(get_adapter(sources.get("imf_ifs")), ImfAdapter)
     assert isinstance(get_adapter(sources.get("fred")), FredAdapter)
     assert isinstance(get_adapter(sources.get("capmas")), FileDropAdapter)
+    assert isinstance(get_adapter(sources.get("mped")), MpedAdapter)
 
     bad = replace(sources.get("capmas"), adapter="unknown_adapter")
     from egypt_macro.adapters.base import AdapterError

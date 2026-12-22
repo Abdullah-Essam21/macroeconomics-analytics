@@ -44,6 +44,7 @@ from egypt_macro.pipeline.transform import (
     GOLD_FX_REGIME_COLUMNS,
     GOLD_KPI_COLUMNS,
     GOLD_MACRO_COLUMNS,
+    GOLD_MPED_COLUMNS,
     GOLD_REBASE_COLUMNS,
     GOLD_RELATIONSHIP_COLUMNS,
     GOLD_REVISION_COLUMNS,
@@ -85,6 +86,7 @@ GOLD_TABLES: tuple[tuple[str, str, list[str]], ...] = (
     ("gold.rebase_events", "gold_rebase_events", GOLD_REBASE_COLUMNS),
     ("gold.source_conflicts", "gold_source_conflicts", GOLD_CONFLICT_COLUMNS),
     ("gold.fx_regimes", "gold_fx_regimes", GOLD_FX_REGIME_COLUMNS),
+    ("gold.mped_series", "gold_mped_series", GOLD_MPED_COLUMNS),
 )
 
 REQUIRED_GOLD_DATASETS: tuple[str, ...] = ("gold_macro_series", "gold_kpi_macro")

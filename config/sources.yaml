@@ -113,6 +113,27 @@ sources:
       Supplementary standardized series and cross-checking. Requires
       FRED_API_KEY in the environment; skipped when the key is absent.
 
+  mped:
+    name: Ministry of Planning and Economic Development (MPED)
+    tier: 1
+    adapter: mped
+    enabled: true
+    base_url: https://mped.gov.eg
+    format: json
+    homepage_url: https://mped.gov.eg/lang/en/
+    attribution: "Ministry of Planning and Economic Development, Arab Republic of Egypt"
+    attribution_required: true
+    redistribution: UNKNOWN
+    rate_limit_per_second: 1
+    retry:
+      attempts: 5
+      backoff_seconds: 1
+    notes: >
+      Official national accounts, public investment and governorate accounts
+      from the MPED analytics pages. Fiscal-year labels YYYY/YYYY map to the
+      platform fiscal year (first group); quarters are fiscal quarters. All
+      dropdown dimensions are expanded to explicit IDs client-side.
+
   # -------------------------------------------------------------------------
   # Tier 2 - manual file drops (CSV / XLSX)
   # -------------------------------------------------------------------------

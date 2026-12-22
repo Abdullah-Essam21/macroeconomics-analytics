@@ -15,6 +15,16 @@ from egypt_macro.dashboard.charts import (
     stacked_figure,
 )
 from egypt_macro.dashboard.data import DashboardData
+from egypt_macro.dashboard.formatting import (
+    MISSING_DISPLAY,
+    format_date,
+    format_value,
+)
+from egypt_macro.dashboard.mped import (
+    apply_mped_filters,
+    latest_mped_row,
+    prepare_mped_frame,
+)
 from egypt_macro.dashboard.ui import (
     FilterContext,
     available_years,
@@ -94,6 +104,90 @@ SECTOR_GROWTH_CODES = (
 )
 SECTOR_SHARE_CODES = (*SECTOR_COMPONENTS, "MANUFACTURING_VA_GDP")
 GROWTH_RATE_CODES = ("GDP_REAL_GROWTH", "GDP_PER_CAPITA_GROWTH", *SECTOR_GROWTH_CODES)
+MPED_HEADLINES: tuple[tuple[str, str, str, str, str], ...] = (
+    (
+        "MPED GDP at Market Prices (Current)",
+        "gross_domestic_expenditure",
+        "gdp_expenditure",
+        "current",
+        "Gross Domestic Product at market prices",
+    ),
+    (
+        "MPED Real GDP Growth",
+        "gross_domestic_growth",
+        "real_gdp_growth",
+        "constant",
+        "Real Growth Rate",
+    ),
+    (
+        "MPED Public Investment (Current)",
+        "investment",
+        "public_investment",
+        "current",
+        "Total Public Investments",
+    ),
+)
+
+
+def _render_mped_headline(ctx: FilterContext, data: DashboardData) -> None:
+    """Compact MPED headline cards, only when the published mart has rows."""
+    mped = prepare_mped_frame(data.snapshot.mped_series)
+    if mped.is_empty():
+        render_empty(
+            "No MPED official accounts are included in the published snapshot. "
+            "Ingest and publish the MPED source to populate the MPED headline section."
+        )
+        return
+    mode = ctx.selection.mode
+    scoped = apply_mped_filters(mped, frequency="ANNUAL", mode=mode)
+    st.subheader("MPED official accounts — headline")
+    st.caption(
+        "Official Ministry of Planning and Economic Development annual headline series "
+        "from the published snapshot (latest observed vintage). Missing values render as —; "
+        "forecasts are labelled and shown only when the sidebar actual/forecast mode includes them."
+    )
+    columns = st.columns(len(MPED_HEADLINES))
+    for column, (label, dataset, metric, price_basis, sector) in zip(
+        columns, MPED_HEADLINES, strict=False
+    ):
+        row = latest_mped_row(
+            scoped,
+            dataset=dataset,
+            metric=metric,
+            sector=sector,
+            price_basis=price_basis,
+            frequency="ANNUAL",
+        )
+        with column:
+            if row is None:
+                st.metric(label, "—")
+                st.caption("No MPED observation matches the current actual/forecast filter")
+                continue
+            st.metric(label, format_value(row.get("value"), row.get("unit")))
+            parts: list[str] = []
+            period = row.get("period_label") or row.get("source_period")
+            if period:
+                parts.append(
+                    f"{period} ({'forecast' if row.get('is_forecast') else 'actual'})"
+                )
+            parts.append(data.source_label(str(row.get("source_id") or "mped")))
+            if row.get("vintage_date") is not None:
+                parts.append(f"vintage {format_date(row.get('vintage_date'))}")
+            base_year = row.get("base_year")
+            parts.append(
+                f"base year {base_year if base_year is not None else MISSING_DISPLAY}"
+            )
+            parts.append(
+                f"missingness {row.get('missingness_code') or ('MISSING_SOURCE' if row.get('value') is None else 'OBSERVED')}"
+            )
+            st.caption(" · ".join(parts))
+    st.page_link(
+        "pages/9_MPED_Official_Accounts.py",
+        label="Open MPED Official Accounts explorer",
+        icon="🏛️",
+    )
+
+
 LEVEL_CODES_FOR_INDEX = (
     "GDP_CURRENT_USD",
     "GDP_REAL_USD",
@@ -180,6 +274,7 @@ def main() -> None:
         ],
         data=data,
     )
+    _render_mped_headline(ctx, data)
 
     levels_tab, structure_tab, comparisons_tab = st.tabs(
         ["Levels & Growth", "Structure", "Comparisons & Rankings"]

@@ -47,6 +47,7 @@ def test_project_root_and_paths_exist() -> None:
         paths.gold_rebase_events,
         paths.gold_source_conflicts,
         paths.gold_fx_regimes,
+        paths.gold_mped_series,
         paths.warehouse_staging,
         paths.warehouse_published,
         paths.metadata_ingestion_runs,

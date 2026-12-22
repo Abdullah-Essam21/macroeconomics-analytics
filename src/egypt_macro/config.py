@@ -182,6 +182,10 @@ class Paths:
         return self.gold / "fx_regimes"
 
     @property
+    def gold_mped_series(self) -> Path:
+        return self.gold / "mped_series"
+
+    @property
     def gold_relationship_correlations(self) -> Path:
         return self.gold / "relationships" / "correlations"
 

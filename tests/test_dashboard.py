@@ -115,6 +115,7 @@ GOLD_TABLES = (
     "source_conflicts",
     "relationship_correlations",
     "relationship_rolling_correlations",
+    "mped_series",
 )
 PAGE_SCRIPTS = (
     DASHBOARD / "app.py",
@@ -126,6 +127,7 @@ PAGE_SCRIPTS = (
     DASHBOARD / "pages" / "6_Labor_and_Society.py",
     DASHBOARD / "pages" / "7_Relationships.py",
     DASHBOARD / "pages" / "8_Indicator_Explorer.py",
+    DASHBOARD / "pages" / "9_MPED_Official_Accounts.py",
 )
 
 
@@ -391,6 +393,7 @@ def test_published_snapshot_loads_all_nine_gold_tables(
         "gold.source_conflicts": 0,
         "gold.relationship_correlations": 1,
         "gold.relationship_rolling_correlations": 1,
+        "gold.mped_series": 0,
     }
     assert set(snapshot.manifest) == MANIFEST_KEYS
     assert snapshot.manifest["run_id"] == "fixture-publish"

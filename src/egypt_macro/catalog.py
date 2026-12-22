@@ -170,7 +170,7 @@ CANONICAL_UNITS: dict[str, str] = {
 
 DOMAINS = frozenset({"growth", "prices", "labor", "financial", "external", "fiscal", "demographics"})
 
-SUPPORTED_ADAPTERS = frozenset({"world_bank", "imf", "fred", "file_drop"})
+SUPPORTED_ADAPTERS = frozenset({"world_bank", "imf", "fred", "file_drop", "mped"})
 
 
 def canonical_unit(value: Any, *, context: str = "unit") -> str:

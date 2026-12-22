@@ -12,6 +12,7 @@ from egypt_macro.adapters.base import AdapterError, SourceAdapter
 from egypt_macro.adapters.file_drop import FileDropAdapter
 from egypt_macro.adapters.fred import FredAdapter
 from egypt_macro.adapters.imf import ImfAdapter
+from egypt_macro.adapters.mped import MpedAdapter
 from egypt_macro.adapters.world_bank import WorldBankAdapter
 from egypt_macro.catalog import SourceConfig
 
@@ -20,6 +21,7 @@ __all__ = [
     "FileDropAdapter",
     "FredAdapter",
     "ImfAdapter",
+    "MpedAdapter",
     "WorldBankAdapter",
     "get_adapter",
 ]
@@ -29,6 +31,7 @@ ADAPTERS: dict[str, type[SourceAdapter]] = {
     "imf": ImfAdapter,
     "fred": FredAdapter,
     "file_drop": FileDropAdapter,
+    "mped": MpedAdapter,
 }
 
 
