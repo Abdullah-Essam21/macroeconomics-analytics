@@ -1,16 +1,14 @@
-"""Egypt Macro Overview — read-only Streamlit landing page (spec §5.2)."""
+"""Egypt Macro Overview — concise read-only country snapshot landing page."""
 
 from __future__ import annotations
 
 import streamlit as st
 
-from egypt_macro.dashboard.charts import PALETTE, ChartSeries, build_line_figure
 from egypt_macro.dashboard.ui import (
     build_filter_context,
     configure_page,
-    kpi_series_for,
-    latest_kpi_for,
-    render_chart,
+    latest_macro_for,
+    page_indicator_options,
     render_coverage_badges,
     render_empty,
     render_metric_row,
@@ -22,12 +20,66 @@ from egypt_macro.dashboard.ui import (
     require_data,
 )
 
-OVERVIEW_CODES = (
-    "GDP_REAL_GROWTH",
-    "CPI_INFLATION",
-    "UNEMPLOYMENT_RATE",
-    "EXCHANGE_RATE_EGP_USD",
-    "REAL_INTEREST_RATE",
+OVERVIEW_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "Output & population",
+        (
+            "GDP_CURRENT_USD",
+            "GDP_REAL_GROWTH",
+            "GDP_PER_CAPITA_PPP",
+            "POPULATION",
+        ),
+    ),
+    (
+        "Prices, labor & external balances",
+        (
+            "CPI_INFLATION",
+            "UNEMPLOYMENT_RATE",
+            "EXCHANGE_RATE_EGP_USD",
+            "CURRENT_ACCOUNT_GDP",
+        ),
+    ),
+    (
+        "External flows & buffers",
+        (
+            "FDI_NET_INFLOW_USD",
+            "REMITTANCES_USD",
+            "FOREIGN_RESERVES_MONTHS_IMPORTS",
+            "TRADE_GDP",
+        ),
+    ),
+)
+OVERVIEW_CODES = tuple(code for _title, codes in OVERVIEW_GROUPS for code in codes)
+
+PAGE_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    (
+        "Macro accounts",
+        (
+            ("pages/1_GDP_and_National_Accounts.py", "GDP & National Accounts"),
+            ("pages/2_Prices_and_Inflation.py", "Prices & Inflation"),
+        ),
+    ),
+    (
+        "External & fiscal",
+        (
+            ("pages/3_External_Sector.py", "External Sector"),
+            ("pages/4_Fiscal_and_Public_Debt.py", "Fiscal & Public Debt"),
+        ),
+    ),
+    (
+        "Monetary & society",
+        (
+            ("pages/5_Financial_and_Monetary.py", "Financial & Monetary"),
+            ("pages/6_Labor_and_Society.py", "Labor & Society"),
+        ),
+    ),
+    (
+        "Analysis tools",
+        (
+            ("pages/7_Relationships.py", "Relationships"),
+            ("pages/8_Indicator_Explorer.py", "Indicator Explorer"),
+        ),
+    ),
 )
 
 
@@ -41,6 +93,16 @@ def main() -> None:
         default_codes=OVERVIEW_CODES,
     )
 
+    render_page_header(
+        data,
+        ctx,
+        title="Egypt Macro Overview",
+        subtitle=(
+            "Country snapshot of headline indicators · open a domain page for "
+            "detailed charts, analysis and provenance"
+        ),
+    )
+
     slicer_left, slicer_right = st.columns([1, 2])
     with slicer_left:
         ctx = render_page_year_slicer(ctx, key="overview")
@@ -51,174 +113,51 @@ def main() -> None:
             OVERVIEW_CODES,
             key="overview",
             default_codes=OVERVIEW_CODES,
+            help=(
+                "Page-level slicer for the overview snapshot cards. Values, basis "
+                "and provenance are unchanged."
+            ),
         )
     selected_set = set(selected_codes)
+    options = page_indicator_options(ctx, OVERVIEW_CODES)
 
-    render_page_header(
-        data,
-        ctx,
-        title="Egypt Macro Overview",
-        subtitle="Core macroeconomic dashboard · read-only published DuckDB snapshot",
-    )
-
-    gdp_growth = latest_kpi_for(
-        ctx,
-        "real_gdp_growth",
-        label="GDP Growth",
-        unit="percent",
-        indicator_code="GDP_REAL_GROWTH",
-    )
-    inflation = latest_kpi_for(
-        ctx,
-        "inflation",
-        label="Inflation",
-        unit="percent",
-        indicator_code="CPI_INFLATION",
-    )
-    unemployment = latest_kpi_for(
-        ctx,
-        "unemployment_rate",
-        label="Unemployment",
-        unit="percent",
-        indicator_code="UNEMPLOYMENT_RATE",
-    )
-    exchange_rate = latest_kpi_for(
-        ctx,
-        "exchange_rate_egp_usd",
-        label="Exchange Rate",
-        unit="EGP_per_USD",
-        indicator_code="EXCHANGE_RATE_EGP_USD",
-    )
-    render_metric_row(
-        [
-            (gdp_growth, ctx.in_scope("GDP_REAL_GROWTH")),
-            (inflation, ctx.in_scope("CPI_INFLATION")),
-            (unemployment, ctx.in_scope("UNEMPLOYMENT_RATE")),
-            (exchange_rate, ctx.in_scope("EXCHANGE_RATE_EGP_USD")),
-        ],
-        data=data,
-    )
-
-    st.subheader("GDP Growth & Inflation Trend")
-    trend_series: list[ChartSeries] = []
-    if ctx.in_scope("GDP_REAL_GROWTH") and "GDP_REAL_GROWTH" in selected_set:
-        growth_frame = kpi_series_for(ctx, "real_gdp_growth", "GDP_REAL_GROWTH")
-        if not growth_frame.is_empty():
-            trend_series.append(
-                ChartSeries(
-                    frame=growth_frame,
-                    name="Real GDP Growth (%)",
-                    value_column="real_gdp_growth",
-                    unit="percent",
-                    color=PALETTE[0],
-                )
-            )
-    if ctx.in_scope("CPI_INFLATION") and "CPI_INFLATION" in selected_set:
-        inflation_frame = kpi_series_for(ctx, "inflation", "CPI_INFLATION")
-        if not inflation_frame.is_empty():
-            trend_series.append(
-                ChartSeries(
-                    frame=inflation_frame,
-                    name="Inflation (%)",
-                    value_column="inflation",
-                    unit="percent",
-                    color=PALETTE[1],
-                )
-            )
-    if trend_series:
-        render_chart(
-            build_line_figure(
-                trend_series,
-                y_title="Percent",
-                height=360,
-            ),
-            key="overview_trend_chart",
-        )
-        st.caption(
-            "Actuals are solid; forecasts are dashed. Gaps are left unconnected, "
-            "never interpolated."
-        )
-    else:
-        render_empty("No GDP growth or inflation observations match the current filters.")
-
-    st.subheader("Inflation | FX | Real Interest Rate")
-    macro_series: list[ChartSeries] = []
-    if ctx.in_scope("CPI_INFLATION") and "CPI_INFLATION" in selected_set:
-        frame = kpi_series_for(ctx, "inflation", "CPI_INFLATION")
-        if not frame.is_empty():
-            macro_series.append(
-                ChartSeries(
-                    frame=frame,
-                    name="Inflation (%)",
-                    value_column="inflation",
-                    unit="percent",
-                    color=PALETTE[1],
-                )
-            )
-    if ctx.in_scope("REAL_INTEREST_RATE") and "REAL_INTEREST_RATE" in selected_set:
-        frame = kpi_series_for(ctx, "real_interest_rate", "REAL_INTEREST_RATE")
-        if not frame.is_empty():
-            macro_series.append(
-                ChartSeries(
-                    frame=frame,
-                    name="Real Interest Rate (nominal - inflation)",
-                    value_column="real_interest_rate",
-                    unit="percent",
-                    color=PALETTE[2],
-                )
-            )
-    if ctx.in_scope("EXCHANGE_RATE_EGP_USD") and "EXCHANGE_RATE_EGP_USD" in selected_set:
-        frame = kpi_series_for(ctx, "exchange_rate_egp_usd", "EXCHANGE_RATE_EGP_USD")
-        if not frame.is_empty():
-            macro_series.append(
-                ChartSeries(
-                    frame=frame,
-                    name="Exchange Rate (EGP per USD)",
-                    value_column="exchange_rate_egp_usd",
-                    unit="EGP_per_USD",
-                    color=PALETTE[3],
-                    secondary=True,
-                )
-            )
-    if macro_series:
-        render_chart(
-            build_line_figure(
-                macro_series,
-                y_title="Percent",
-                secondary_y_title="EGP per USD",
-                height=380,
-            ),
-            key="overview_macro_chart",
-        )
-    else:
+    if not options:
         render_empty(
-            "No inflation, exchange-rate or real-interest-rate observations match the current filters."
+            "No overview indicators are in scope for the current sidebar filters. "
+            "Clear the sidebar indicator/domain filter or open a domain page for that scope."
         )
+    elif not selected_set:
+        render_empty(
+            "Select at least one indicator to show overview snapshot cards."
+        )
+    else:
+        for group_title, codes in OVERVIEW_GROUPS:
+            chosen = [
+                code
+                for code in codes
+                if code in selected_set and ctx.in_scope(code)
+            ]
+            if not chosen:
+                continue
+            st.subheader(group_title)
+            render_metric_row(
+                [
+                    (latest_macro_for(ctx, data, code), True)
+                    for code in chosen
+                ],
+                data=data,
+            )
 
-    primary_real_rate = latest_kpi_for(
-        ctx,
-        "real_interest_rate",
-        label="Real Interest Rate (nominal - inflation)",
-        unit="percent",
-        indicator_code="REAL_INTEREST_RATE",
-    )
-    exact_real_rate = latest_kpi_for(
-        ctx,
-        "exact_ex_post_real_rate",
-        label="Exact Ex-Post Fisher Real Rate",
-        unit="percent",
-        indicator_code="REAL_INTEREST_RATE",
-    )
-    st.caption(
-        "**Real interest rate definitions** - primary: "
-        "`real_interest_rate = nominal_interest_rate - inflation` "
-        f"(latest: {primary_real_rate.formatted}). "
-        "Separately labelled exact ex-post Fisher-style rate: "
-        "`((1 + nominal/100) / (1 + inflation/100) - 1) * 100` "
-        f"(latest: {exact_real_rate.formatted}). The two measures are distinct and never merged."
-    )
+    st.subheader("Explore detailed pages")
+    page_columns = st.columns(len(PAGE_GROUPS))
+    for column, (group_title, links) in zip(page_columns, PAGE_GROUPS, strict=False):
+        with column:
+            st.markdown(f"**{group_title}**")
+            for page, label in links:
+                st.page_link(page, label=label)
 
-    render_coverage_badges(ctx, data)
+    with st.expander("Coverage & freshness badges", expanded=False):
+        render_coverage_badges(ctx, data)
     render_quality_and_provenance(ctx, data)
 
 

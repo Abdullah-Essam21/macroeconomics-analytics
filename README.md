@@ -345,46 +345,67 @@ shrink the available options. On fiscal-basis pages the year slider matches the
 canonical `fiscal_year` label (so `2021` selects `FY2021`, not calendar 2021
 overlapping both FY2021 and FY2022). The year slicer narrows the page context
 (including latest-value cards); the indicator selector gates that page's charts
-and tables. **Relationships** also exposes a correlation-heatmap indicator
-multiselect, and **Indicator Explorer** adds chart type, single-indicator and
-indexed base-year controls.
+and tables. On the **Overview**, the indicator selector filters which snapshot
+KPI cards render (an empty selection, or a sidebar scope with no overview
+indicators, shows an explicit empty state rather than excluded cards).
+**Relationships** also exposes a correlation-heatmap indicator multiselect, and
+**Indicator Explorer** adds chart type, single-indicator and indexed base-year
+controls.
 
-**Pages**
+**Pages** (header first, then consistent page slicers, KPI strip and tabbed
+sections; domain pages own detailed charts and analysis tools are clearly
+labelled)
 
-- **Overview** — GDP growth, inflation, unemployment and exchange-rate cards;
-  growth/inflation trend; inflation/FX/real-rate chart; page slicers; coverage
-  and freshness badges; provenance and real-rate definition captions.
-- **Growth & Prices** — real GDP growth, inflation, GDP vs inflation comparison,
-  observed-only distribution and full-window rolling statistics, with page
-  slicers pruned against sidebar scope.
-- **External Sector** — exchange rate, reserves, current account; exports vs
-  imports; FDI/remittances/openness; ranked and indexed comparisons; shaded FX
-  regime annotations clipped to observed data, with overlapping regimes listed.
-- **Fiscal** — revenue, expenditure, balance, debt; balance bars, debt chart,
-  revenue/expenditure relationship, latest-period revenue-to-balance waterfall
-  and fiscal ranking using fiscal-year identity, with fiscal-year-aware page
-  slicers.
-- **Relationships** — X/Y selectors over available catalog and derived
-  indicators, paired scatter (coloured by period) plus descriptive OLS trendline,
-  time-aware dual-axis view, paired N, Pearson correlation, rolling correlation
-  over full windows, correlation heatmap, page year slicer, and a
-  missingness/source-resolution/provenance panel.
-- **GDP & National Accounts** — headline GDP cards; real and nominal GDP levels
-  in USD and EGP; per-capita and PPP measures; expenditure and production
-  composition; growth, deflator and indexed comparisons; ranking bars and
-  complete-period stacked charts, filtered by page slicers.
-- **Financial & Monetary** — nominal and real interest rates (primary
-  nominal-minus-inflation rate and exact ex-post Fisher rate kept separately),
-  inflation, money/credit aggregates, reserves and bank-credit indicators;
-  bar/stacked/indexed charts and explicit empty states when live inputs are
+- **Overview** — concise country snapshot of headline indicators grouped as
+  Output & population, Prices, labor & external balances, and External flows &
+  buffers (12 calendar-basis KPI cards with source/period/vintage captions),
+  page slicers, navigation links to every domain page, and collapsed coverage /
+  freshness and provenance panels. No trend charts or detailed tables; fiscal
+  indicators stay on **Fiscal & Public Debt** because of fiscal-year basis
+  separation.
+- **GDP & National Accounts** — tabs **Levels & Growth** (GDP levels in USD/EGP,
+  per-capita and PPP measures, real growth line and annual bars, GDP deflator),
+  **Structure** (expenditure and sector composition with complete-period stacked
+  charts, savings/trade ratios and sector growth) and **Comparisons & Rankings**
+  (indexed GDP comparison, expenditure/sector share rankings and latest growth
+  rankings).
+- **Prices & Inflation** — tabs **Inflation History** (CPI inflation line,
+  annual bars, latest caption and end-of-period inflation bars), **Price Level**
+  (CPI index level) and **Distribution & Rolling** (observed-only distribution
+  and full-window rolling statistics for selected CPI series). The GDP deflator
+  remains on the GDP page so prices focuses on CPI indicators.
+- **External Sector** — tabs **Trade & Current Account** (exports vs imports,
+  current-account bars, goods/services trade composition, trade openness and
+  ratio rankings), **Capital Flows & Reserves** (FDI/remittances ratios, reserve
+  adequacy, indexed external flows) and **Exchange Rate & FX Regimes** (shaded
+  FX regime annotations clipped to observed data, overlapping regimes listed).
+- **Fiscal & Public Debt** — tabs **Headline Fiscal Balance & Debt** (balance
+  and debt lines, revenue/expenditure relationship, balance bars and latest
+  complete-period revenue-to-balance waterfall) and **Additional Balances &
+  Ranking** (primary/cyclically adjusted balances, net debt and fiscal ranking),
+  using fiscal-year identity and fiscal-year-aware page slicers.
+- **Financial & Monetary** — tabs **Interest Rates** (policy/market, lending and
+  deposit rates, spread, and primary nominal-minus-inflation real rate kept
+  separate from the exact ex-post Fisher rate) and **Money, Credit & Rankings**
+  (money/credit/private-debt ratios, broad money, latest ratio ranking and
+  indexed comparison), with explicit empty states when live inputs are
   unavailable.
-- **Labor & Society** — unemployment and labor-market indicators, population,
-  demographics and social indicators with bar, ranking, stacked and time-series
-  views; page slicers and empty states.
-- **Indicator Explorer** — any observed catalog indicators on one basis with
-  chart-type switching: line, bar, stacked bar, stacked area, indexed
-  comparison, latest-value ranking grouped by unit, distribution/histogram and
-  pairwise-complete correlation heatmap, plus an observation table.
+- **Labor & Society** — tabs **Labor Market** (unemployment by group, annual
+  unemployment bars, participation/employment ratios and labor force),
+  **Population & Demographics** (age structure, population size and
+  urbanization) and **Health, Infrastructure & Society** (health/demographic
+  indicators, access rates, society ranking and latest-value table).
+- **Relationships** — analysis tool with X/Y selectors over available catalog
+  and derived indicators, paired N and Pearson metrics, and tabs **Scatter &
+  Time** (scatter, time-aware dual-axis view, descriptive OLS trendline and
+  missingness/source-resolution diagnostics), **Correlation Heatmap**
+  (pairwise-complete matrix with indicator slicer) and **Rolling Correlation**
+  (full windows only), plus stored Gold relationship outputs and provenance.
+- **Indicator Explorer** — analysis tool over any observed published
+  indicators on one basis with chart-type switching: line, bar, stacked bar,
+  stacked area, indexed comparison, latest-value ranking grouped by unit,
+  distribution/histogram and pairwise-complete correlation heatmap, plus an
+  observation table.
 
 **Extended chart and analytics rules**
 
@@ -564,7 +585,8 @@ scraping; automated causal inference; ML forecasting as a core dependency.
 - [x] Missing values are never fabricated.
 - [x] Page-level year and indicator slicers work on every page and never widen global filters.
 - [x] Fiscal-year slicer selects by canonical `fiscal_year` without mixing FY/CY.
-- [x] GDP, Financial, Labor & Society and Indicator Explorer pages load and respond to slicers.
+- [x] GDP, Prices, Financial, Labor & Society and Indicator Explorer pages load and respond to slicers.
+- [x] Overview shows grouped snapshot KPI cards with no detailed charts and links to every page.
 - [x] Bar, ranking, stacked, indexed, heatmap, waterfall and scatter-trendline charts follow completeness and forecast rules.
 
 ### Reproducibility

@@ -118,13 +118,13 @@ GOLD_TABLES = (
 )
 PAGE_SCRIPTS = (
     DASHBOARD / "app.py",
-    DASHBOARD / "pages" / "1_Growth_and_Prices.py",
-    DASHBOARD / "pages" / "2_External_Sector.py",
-    DASHBOARD / "pages" / "3_Fiscal.py",
-    DASHBOARD / "pages" / "4_Relationships.py",
-    DASHBOARD / "pages" / "5_GDP.py",
-    DASHBOARD / "pages" / "6_Financial.py",
-    DASHBOARD / "pages" / "7_Labor_and_Society.py",
+    DASHBOARD / "pages" / "1_GDP_and_National_Accounts.py",
+    DASHBOARD / "pages" / "2_Prices_and_Inflation.py",
+    DASHBOARD / "pages" / "3_External_Sector.py",
+    DASHBOARD / "pages" / "4_Fiscal_and_Public_Debt.py",
+    DASHBOARD / "pages" / "5_Financial_and_Monetary.py",
+    DASHBOARD / "pages" / "6_Labor_and_Society.py",
+    DASHBOARD / "pages" / "7_Relationships.py",
     DASHBOARD / "pages" / "8_Indicator_Explorer.py",
 )
 
@@ -1810,11 +1810,20 @@ def test_all_pages_render_cleanly_on_published_fixture(
     overview = _app_test(DASHBOARD / "app.py")
     assert [title.value for title in overview.title] == ["Egypt Macro Overview"]
     assert [(metric.label, metric.value) for metric in overview.metric] == [
-        ("GDP Growth", "—"),
-        ("Inflation", "30.00%"),
-        ("Unemployment", "—"),
-        ("Exchange Rate", "—"),
+        ("GDP (Current US$)", "—"),
+        ("Real GDP Growth", "—"),
+        ("GDP per Capita (PPP, International $)", "—"),
+        ("Population", "—"),
+        ("Consumer Price Inflation", "30.00%"),
+        ("Unemployment Rate", "—"),
+        ("Egyptian Pound per US Dollar", "—"),
+        ("Current Account Balance (% of GDP)", "—"),
+        ("Foreign Direct Investment, Net Inflows", "—"),
+        ("Personal Remittances Received", "—"),
+        ("Official Reserves (Months of Imports)", "—"),
+        ("Trade (% of GDP)", "—"),
     ]
+    assert len(overview.get("plotly_chart")) == 0
     overview_captions = [caption.value for caption in overview.caption]
     assert any("Basis: **Calendar year (CY)**" in text for text in overview_captions)
     assert any("Missing values are shown as —" in text for text in overview_captions)
@@ -1822,30 +1831,30 @@ def test_all_pages_render_cleanly_on_published_fixture(
         "Coverage badges:" in text and "Freshness badges:" in text
         for text in overview_captions
     )
-    assert any(
-        "real_interest_rate = nominal_interest_rate - inflation" in text
-        and "((1 + nominal/100) / (1 + inflation/100) - 1) * 100" in text
-        for text in overview_captions
-    )
     assert len(overview.dataframe) >= 1
     del overview
     gc.collect()
 
-    growth = _app_test(DASHBOARD / "pages" / "1_Growth_and_Prices.py")
-    assert [title.value for title in growth.title] == ["Growth & Prices"]
+    growth = _app_test(DASHBOARD / "pages" / "2_Prices_and_Inflation.py")
+    assert [title.value for title in growth.title] == ["Prices & Inflation"]
+    assert [(metric.label, metric.value) for metric in growth.metric] == [
+        ("Consumer Price Inflation", "30.00%"),
+        ("Consumer Price Index (2010 = 100)", "—"),
+        ("End-of-Period Consumer Price Inflation", "—"),
+    ]
     growth_infos = [info.value for info in growth.info]
-    assert "No real GDP growth observations match the current filters." in growth_infos
-    assert "No Real GDP Growth observations match the current filters." in growth_infos
+    assert "No end-of-period inflation observations match the current filters." in growth_infos
+    assert "No Consumer Price Index observations match the current filters." in growth_infos
     assert {box.key for box in growth.selectbox} >= {
-        "growth_stats_metric",
-        "growth_rolling_window",
+        "prices_stats_metric",
+        "prices_rolling_window",
         "filter_frequency",
     }
     assert len(growth.get("plotly_chart")) >= 2
     del growth
     gc.collect()
 
-    external = _app_test(DASHBOARD / "pages" / "2_External_Sector.py")
+    external = _app_test(DASHBOARD / "pages" / "3_External_Sector.py")
     assert [title.value for title in external.title] == ["External Sector"]
     external_infos = [info.value for info in external.info]
     assert any("No exports or imports" in text for text in external_infos)
@@ -1859,8 +1868,8 @@ def test_all_pages_render_cleanly_on_published_fixture(
     del external
     gc.collect()
 
-    fiscal = _app_test(DASHBOARD / "pages" / "3_Fiscal.py")
-    assert [title.value for title in fiscal.title] == ["Fiscal"]
+    fiscal = _app_test(DASHBOARD / "pages" / "4_Fiscal_and_Public_Debt.py")
+    assert [title.value for title in fiscal.title] == ["Fiscal & Public Debt"]
     assert [(metric.label, metric.value) for metric in fiscal.metric] == [
         ("General Government Revenue (% of GDP)", "—"),
         ("General Government Expenditure (% of GDP)", "—"),
@@ -1880,7 +1889,7 @@ def test_all_pages_render_cleanly_on_published_fixture(
     del fiscal
     gc.collect()
 
-    relationships = _app_test(DASHBOARD / "pages" / "4_Relationships.py")
+    relationships = _app_test(DASHBOARD / "pages" / "7_Relationships.py")
     assert [title.value for title in relationships.title] == ["Relationships"]
     relationship_metrics = {
         metric.label: metric.value for metric in relationships.metric
@@ -1935,36 +1944,32 @@ def test_overview_filters_preserve_missingness_and_never_mix_bases(
     assert not at.exception
     assert all(metric.value == "—" for metric in at.metric)
     at.selectbox(key="filter_mode").set_value("BOTH").run()
-    assert dict((m.label, m.value) for m in at.metric)["Inflation"] == "30.00%"
+    assert dict((m.label, m.value) for m in at.metric)["Consumer Price Inflation"] == "30.00%"
 
     # Explicit fiscal basis excludes every calendar observation.
     at.selectbox(key="filter_basis_ANNUAL").set_value("FISCAL_YEAR").run()
     assert not at.exception
+    assert len(at.metric) == 12
     assert all(metric.value == "—" for metric in at.metric)
     assert any(
         "Basis: **Fiscal year (Jul-Jun)**" in caption.value for caption in at.caption
     )
 
-    # Indicator filter scopes cards and labels excluded ones explicitly.
+    # Indicator filter scopes cards; excluded overview cards are not rendered.
     at.selectbox(key="filter_basis_ANNUAL").set_value(SOURCE_DEFAULT).run()
     at.multiselect(key="filter_indicators").select("CPI_INFLATION").run()
     assert not at.exception
     metrics = dict((m.label, m.value) for m in at.metric)
-    assert metrics == {
-        "GDP Growth": "—",
-        "Inflation": "30.00%",
-        "Unemployment": "—",
-        "Exchange Rate": "—",
-    }
-    assert any(
-        caption.value == "Excluded by the indicator/domain filter"
-        for caption in at.caption
-    )
+    assert metrics == {"Consumer Price Inflation": "30.00%"}
 
-    # Domain filter re-resolves the single basis for the indicators in scope.
+    # Domain filter with no overview indicators in scope shows an explicit empty state.
     at.selectbox(key="filter_domain").set_value("fiscal").run()
     assert not at.exception
-    assert all(metric.value == "—" for metric in at.metric)
+    assert len(at.metric) == 0
+    assert any(
+        "No overview indicators are in scope for the current sidebar filters." in info.value
+        for info in at.info
+    )
     assert any(
         "Basis: **Fiscal year (Jul-Jun)**" in caption.value for caption in at.caption
     )
@@ -1977,18 +1982,19 @@ def test_overview_filters_preserve_missingness_and_never_mix_bases(
         (date(2020, 1, 1), date(2021, 12, 31))
     ).run()
     assert not fresh.exception
-    assert dict((m.label, m.value) for m in fresh.metric)["Inflation"] == "20.00%"
+    assert dict((m.label, m.value) for m in fresh.metric)["Consumer Price Inflation"] == "20.00%"
     fresh.date_input(key="filter_date_range").set_value(
         (date(2019, 1, 1), date(2019, 12, 31))
     ).run()
     assert not fresh.exception
+    assert len(fresh.metric) == 12
     assert all(metric.value == "—" for metric in fresh.metric)
 
 
 def test_fiscal_and_relationships_pages_apply_global_filters(
     published_app_root: Paths,
 ) -> None:
-    fiscal = _app_test(DASHBOARD / "pages" / "3_Fiscal.py")
+    fiscal = _app_test(DASHBOARD / "pages" / "4_Fiscal_and_Public_Debt.py")
     fiscal.selectbox(key="filter_source").set_value("cbe").run()
     assert not fiscal.exception
     balance_label = "General Government Balance (% of GDP)"
@@ -2023,7 +2029,7 @@ def test_fiscal_and_relationships_pages_apply_global_filters(
     del fiscal
     gc.collect()
 
-    relationships = _app_test(DASHBOARD / "pages" / "4_Relationships.py")
+    relationships = _app_test(DASHBOARD / "pages" / "7_Relationships.py")
     relationships.selectbox(key="relationship_x").set_value(
         "NOMINAL_INTEREST_RATE"
     ).run()
@@ -2050,7 +2056,7 @@ def test_fiscal_and_relationships_pages_apply_global_filters(
     # Sidebar indicator/domain filters do not restrict the X/Y selectors.
     del relationships
     gc.collect()
-    fresh_relationships = _app_test(DASHBOARD / "pages" / "4_Relationships.py")
+    fresh_relationships = _app_test(DASHBOARD / "pages" / "7_Relationships.py")
     fresh_relationships.selectbox(key="filter_domain").set_value("fiscal").run()
     assert not fresh_relationships.exception
     metrics = {
@@ -2078,61 +2084,85 @@ def test_dashboard_without_manifest_shows_actionable_error(
     del at
     gc.collect()
 
-    page = _app_test(DASHBOARD / "pages" / "3_Fiscal.py")
+    page = _app_test(DASHBOARD / "pages" / "4_Fiscal_and_Public_Debt.py")
     assert not page.exception
     assert not page.title
     assert "Published data is not available" in page.error[0].value
 
 
-def test_overview_page_slicers_gate_charts_and_narrow_years(
+def test_overview_page_slicers_gate_cards_and_narrow_years(
     published_app_root: Paths,
 ) -> None:
     at = _app_test(DASHBOARD / "app.py")
     assert not at.exception
     indicator_box = at.multiselect(key="page_indicators_overview")
     assert list(indicator_box.value) == [
+        "GDP_CURRENT_USD",
         "GDP_REAL_GROWTH",
+        "GDP_PER_CAPITA_PPP",
+        "POPULATION",
         "CPI_INFLATION",
         "UNEMPLOYMENT_RATE",
         "EXCHANGE_RATE_EGP_USD",
-        "REAL_INTEREST_RATE",
+        "CURRENT_ACCOUNT_GDP",
+        "FDI_NET_INFLOW_USD",
+        "REMITTANCES_USD",
+        "FOREIGN_RESERVES_MONTHS_IMPORTS",
+        "TRADE_GDP",
     ]
     initial_metrics = [(metric.label, metric.value) for metric in at.metric]
     assert initial_metrics == [
-        ("GDP Growth", "—"),
-        ("Inflation", "30.00%"),
-        ("Unemployment", "—"),
-        ("Exchange Rate", "—"),
+        ("GDP (Current US$)", "—"),
+        ("Real GDP Growth", "—"),
+        ("GDP per Capita (PPP, International $)", "—"),
+        ("Population", "—"),
+        ("Consumer Price Inflation", "30.00%"),
+        ("Unemployment Rate", "—"),
+        ("Egyptian Pound per US Dollar", "—"),
+        ("Current Account Balance (% of GDP)", "—"),
+        ("Foreign Direct Investment, Net Inflows", "—"),
+        ("Personal Remittances Received", "—"),
+        ("Official Reserves (Months of Imports)", "—"),
+        ("Trade (% of GDP)", "—"),
     ]
+    assert len(at.get("plotly_chart")) == 0
 
     at.slider(key="page_year_range_overview").set_range(2020, 2020).run()
     assert not at.exception
     assert [(metric.label, metric.value) for metric in at.metric] == [
-        ("GDP Growth", "—"),
-        ("Inflation", "10.00%"),
-        ("Unemployment", "—"),
-        ("Exchange Rate", "—"),
+        ("GDP (Current US$)", "—"),
+        ("Real GDP Growth", "—"),
+        ("GDP per Capita (PPP, International $)", "—"),
+        ("Population", "—"),
+        ("Consumer Price Inflation", "10.00%"),
+        ("Unemployment Rate", "—"),
+        ("Egyptian Pound per US Dollar", "—"),
+        ("Current Account Balance (% of GDP)", "—"),
+        ("Foreign Direct Investment, Net Inflows", "—"),
+        ("Personal Remittances Received", "—"),
+        ("Official Reserves (Months of Imports)", "—"),
+        ("Trade (% of GDP)", "—"),
     ]
     assert any(
         "Basis: **Calendar year (CY)**" in caption.value for caption in at.caption
     )
+    assert len(at.get("plotly_chart")) == 0
 
     at.slider(key="page_year_range_overview").set_range(2020, 2022).run()
     at.multiselect(key="page_indicators_overview").set_value(
-        ["REAL_INTEREST_RATE"]
+        ["UNEMPLOYMENT_RATE"]
     ).run()
     assert not at.exception
-    assert [(metric.label, metric.value) for metric in at.metric] == initial_metrics
-    assert "No GDP growth or inflation observations match the current filters." in [
-        info.value for info in at.info
+    assert [(metric.label, metric.value) for metric in at.metric] == [
+        ("Unemployment Rate", "—"),
     ]
-    assert len(at.get("plotly_chart")) == 1
+    assert len(at.get("plotly_chart")) == 0
 
     at.multiselect(key="page_indicators_overview").set_value([]).run()
     assert not at.exception
-    assert [(metric.label, metric.value) for metric in at.metric] == initial_metrics
+    assert len(at.metric) == 0
     assert (
-        "No inflation, exchange-rate or real-interest-rate observations match the current filters."
+        "Select at least one indicator to show overview snapshot cards."
         in [info.value for info in at.info]
     )
     assert len(at.get("plotly_chart")) == 0
@@ -2142,11 +2172,24 @@ def test_overview_page_slicers_gate_charts_and_narrow_years(
     at.multiselect(key="page_indicators_overview").set_value(
         ["CPI_INFLATION"]
     ).run()
-    at.multiselect(key="filter_indicators").select("REAL_INTEREST_RATE").run()
+    at.multiselect(key="filter_indicators").select("UNEMPLOYMENT_RATE").run()
     assert not at.exception
     assert list(at.multiselect(key="page_indicators_overview").value) == [
-        "REAL_INTEREST_RATE"
+        "UNEMPLOYMENT_RATE"
     ]
+
+    # Sidebar filters that leave no overview codes in scope show an empty state
+    # instead of twelve excluded cards.
+    at.multiselect(key="filter_indicators").set_value([]).run()
+    at.selectbox(key="filter_domain").set_value("fiscal").run()
+    assert not at.exception
+    assert len(at.metric) == 0
+    assert any(
+        "No overview indicators are in scope for the current sidebar filters."
+        in info.value
+        for info in at.info
+    )
+    assert len(at.get("plotly_chart")) == 0
     del at
     gc.collect()
 
@@ -2154,38 +2197,39 @@ def test_overview_page_slicers_gate_charts_and_narrow_years(
 def test_growth_fiscal_and_relationships_page_slicers_preserve_contracts(
     published_app_root: Paths,
 ) -> None:
-    growth = _app_test(DASHBOARD / "pages" / "1_Growth_and_Prices.py")
+    growth = _app_test(DASHBOARD / "pages" / "2_Prices_and_Inflation.py")
     assert not growth.exception
-    assert growth.slider(key="page_year_range_growth_prices") is not None
-    assert growth.multiselect(key="page_indicators_growth_prices") is not None
-    growth.slider(key="page_year_range_growth_prices").set_range(2020, 2020).run()
+    assert [title.value for title in growth.title] == ["Prices & Inflation"]
+    assert growth.slider(key="page_year_range_prices") is not None
+    assert growth.multiselect(key="page_indicators_prices") is not None
+    growth.slider(key="page_year_range_prices").set_range(2020, 2020).run()
     assert not growth.exception
     assert any(
         "Latest: 2020" in caption.value and "10.00%" in caption.value
         for caption in growth.caption
     )
-    growth.multiselect(key="page_indicators_growth_prices").set_value(
+    growth.multiselect(key="page_indicators_prices").set_value(
         ["CPI_INFLATION"]
     ).run()
     assert not growth.exception
     growth_infos = [info.value for info in growth.info]
-    assert "No real GDP growth observations match the current filters." in growth_infos
+    assert "No end-of-period inflation observations match the current filters." in growth_infos
     assert any(
-        "No Consumer Price Index or GDP deflator observations match the current filters."
+        "No Consumer Price Index observations match the current filters."
         in text
         for text in growth_infos
     )
     assert {box.key for box in growth.selectbox} >= {
-        "growth_stats_metric",
-        "growth_rolling_window",
+        "prices_stats_metric",
+        "prices_rolling_window",
         "filter_frequency",
     }
-    assert growth.selectbox(key="growth_stats_metric").value == "Inflation"
-    assert growth.selectbox(key="growth_rolling_window").value == 3
+    assert growth.selectbox(key="prices_stats_metric").value == "Consumer Price Inflation"
+    assert growth.selectbox(key="prices_rolling_window").value == 3
     del growth
     gc.collect()
 
-    fiscal = _app_test(DASHBOARD / "pages" / "3_Fiscal.py")
+    fiscal = _app_test(DASHBOARD / "pages" / "4_Fiscal_and_Public_Debt.py")
     assert not fiscal.exception
     assert len(fiscal.metric) == 4
     fiscal.slider(key="page_year_range_fiscal").set_range(2021, 2021).run()
@@ -2215,7 +2259,7 @@ def test_growth_fiscal_and_relationships_page_slicers_preserve_contracts(
     del fiscal
     gc.collect()
 
-    relationships = _app_test(DASHBOARD / "pages" / "4_Relationships.py")
+    relationships = _app_test(DASHBOARD / "pages" / "7_Relationships.py")
     assert not relationships.exception
     heatmap_box = relationships.multiselect(key="relationship_heatmap_indicators")
     assert set(heatmap_box.value) == {
@@ -2256,8 +2300,9 @@ def test_growth_fiscal_and_relationships_page_slicers_preserve_contracts(
 def test_new_gdp_labor_financial_and_explorer_pages_respond_to_slicers(
     published_app_root: Paths,
 ) -> None:
-    financial = _app_test(DASHBOARD / "pages" / "6_Financial.py")
+    financial = _app_test(DASHBOARD / "pages" / "5_Financial_and_Monetary.py")
     assert not financial.exception
+    assert [title.value for title in financial.title] == ["Financial & Monetary"]
     assert [metric.label for metric in financial.metric] == [
         "Nominal Interest Rate",
         "CPI Inflation",
@@ -2313,7 +2358,7 @@ def test_new_gdp_labor_financial_and_explorer_pages_respond_to_slicers(
     del financial
     gc.collect()
 
-    gdp = _app_test(DASHBOARD / "pages" / "5_GDP.py")
+    gdp = _app_test(DASHBOARD / "pages" / "1_GDP_and_National_Accounts.py")
     assert not gdp.exception
     assert [title.value for title in gdp.title] == ["GDP & National Accounts"]
     assert len(gdp.metric) == 4
@@ -2337,7 +2382,7 @@ def test_new_gdp_labor_financial_and_explorer_pages_respond_to_slicers(
     del gdp
     gc.collect()
 
-    labor = _app_test(DASHBOARD / "pages" / "7_Labor_and_Society.py")
+    labor = _app_test(DASHBOARD / "pages" / "6_Labor_and_Society.py")
     assert not labor.exception
     assert [title.value for title in labor.title] == ["Labor & Society"]
     assert len(labor.metric) == 4

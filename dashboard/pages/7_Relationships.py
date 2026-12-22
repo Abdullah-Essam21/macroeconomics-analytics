@@ -1,4 +1,4 @@
-"""Relationships — read-only Streamlit page (spec §5.2)."""
+"""Relationships — read-only Streamlit page."""
 
 from __future__ import annotations
 
@@ -202,17 +202,17 @@ def main() -> None:
     # global controls (frequency, basis, date range, mode, source) still apply.
     relationship_selection = replace(sidebar_selection, domain=None, indicators=())
     ctx = build_filter_context(data, relationship_selection)
-    ctx = render_page_year_slicer(ctx, key="relationships")
-    relationship_selection = ctx.selection
     render_page_header(
         data,
         ctx,
         title="Relationships",
         subtitle=(
-            "Pairwise-complete X/Y analysis · paired N reported · descriptive correlation, "
-            "not causation"
+            "Analysis tool · pairwise-complete X/Y analysis · paired N reported · "
+            "descriptive correlation, not causation"
         ),
     )
+    ctx = render_page_year_slicer(ctx, key="relationships")
+    relationship_selection = ctx.selection
     st.caption(
         "The X and Y selectors below choose the pair; the sidebar indicator/domain filter "
         "does not restrict them. Frequency, calendar basis, date range, actual/forecast and "
@@ -287,202 +287,209 @@ def main() -> None:
         f"{_as_iso(result.date_range_start)} → {_as_iso(result.date_range_end)}",
     )
 
-    st.subheader("Scatter / time-aware relationship chart")
-    scatter_col, time_col = st.columns(2)
-    with scatter_col:
-        st.markdown("**Scatter (coloured by period)**")
+    scatter_tab, heatmap_tab, rolling_tab = st.tabs(
+        ["Scatter & Time", "Correlation Heatmap", "Rolling Correlation"]
+    )
+
+    with scatter_tab:
+        st.subheader("Scatter / time-aware relationship chart")
+        scatter_col, time_col = st.columns(2)
+        with scatter_col:
+            st.markdown("**Scatter (coloured by period)**")
+            render_chart(
+                relationship_scatter_figure(
+                    result.pairs,
+                    x_label=x_label,
+                    y_label=y_label,
+                    x_unit=x_unit,
+                    y_unit=y_unit,
+                    height=340,
+                ),
+                key="relationship_scatter_chart",
+            )
+        with time_col:
+            st.markdown("**Time-aware view (dual axis)**")
+            render_chart(
+                relationship_time_figure(
+                    result.pairs,
+                    x_label=x_label,
+                    y_label=y_label,
+                    x_unit=x_unit,
+                    y_unit=y_unit,
+                    height=340,
+                ),
+                key="relationship_time_chart",
+            )
+
+        st.subheader("Scatter with descriptive OLS trendline")
         render_chart(
-            relationship_scatter_figure(
+            relationship_scatter_trendline_figure(
                 result.pairs,
                 x_label=x_label,
                 y_label=y_label,
                 x_unit=x_unit,
                 y_unit=y_unit,
-                height=340,
+                height=350,
             ),
-            key="relationship_scatter_chart",
+            key="relationship_trendline_chart",
         )
-    with time_col:
-        st.markdown("**Time-aware view (dual axis)**")
-        render_chart(
-            relationship_time_figure(
-                result.pairs,
-                x_label=x_label,
-                y_label=y_label,
-                x_unit=x_unit,
-                y_unit=y_unit,
-                height=340,
-            ),
-            key="relationship_time_chart",
+        st.caption(
+            "The dashed OLS line is a descriptive linear fit over pairwise-complete observations; "
+            "R² and N are reported on the chart. It is not a causal model or a forecast."
         )
 
-    st.subheader("Scatter with descriptive OLS trendline")
-    render_chart(
-        relationship_scatter_trendline_figure(
-            result.pairs,
-            x_label=x_label,
-            y_label=y_label,
-            x_unit=x_unit,
-            y_unit=y_unit,
-            height=350,
-        ),
-        key="relationship_trendline_chart",
-    )
-    st.caption(
-        "The dashed OLS line is a descriptive linear fit over pairwise-complete observations; "
-        "R² and N are reported on the chart. It is not a causal model or a forecast."
-    )
+        st.subheader("Correlation | N paired observations | Missingness / source resolution")
+        st.caption(
+            f"**Paired N:** {result.paired_observation_count} · "
+            f"**Pearson r:** {f'{result.correlation:.4f}' if result.correlation is not None else '— (needs N ≥ 2 and non-zero variance)'} · "
+            f"**X:** {result.x_observation_count} observed, {result.unpaired_x} unpaired, "
+            f"{result.x_missing_values} explicit null value(s) · "
+            f"**Y:** {result.y_observation_count} observed, {result.unpaired_y} unpaired, "
+            f"{result.y_missing_values} explicit null value(s)"
+        )
+        st.caption(
+            f"X sources: {_source_list(data, result.sources_x)} · latest vintage "
+            f"{format_date(result.latest_vintage_x)}  \n"
+            f"Y sources: {_source_list(data, result.sources_y)} · latest vintage "
+            f"{format_date(result.latest_vintage_y)}"
+        )
+        st.caption(
+            f"Missingness treatment: `{result.missingness_treatment}` · "
+            f"Source resolution: `{result.source_resolution}` · "
+            f"Frequency: {FREQUENCY_LABELS.get(result.freq, result.freq)} · "
+            f"Basis: {BASIS_LABELS.get(result.calendar_basis, result.calendar_basis)}"
+        )
+        st.caption(
+            "Pairs are joined on the full time identity "
+            "(period_start, period_end, freq, calendar_basis, fiscal_year, is_forecast) and "
+            "pairwise-complete observations only. Missing periods are never interpolated or "
+            "forward-filled; calendar and fiscal periods are never joined by year alone."
+        )
+        if result.paired_observation_count == 0:
+            st.warning(
+                "No paired observations exist for this selection. Check the frequency, calendar "
+                "basis, date range and actual/forecast mode; calendar and fiscal periods are not "
+                "merged to create pairs."
+            )
 
-    st.subheader("Correlation heatmap (pairwise-complete)")
-    filtered_long = filter_frame(
-        long_frame,
-        relationship_selection,
-        basis=ctx.basis,
-    )
-    if filtered_long.is_empty() or "indicator_code" not in filtered_long.columns:
-        render_empty("No observations are available for a correlation heatmap.")
-    else:
-        observed_codes = {
-            str(value)
-            for value in filtered_long.filter(pl.col("value").is_not_null())[
-                "indicator_code"
-            ].unique().to_list()
-        }
-        heatmap_options = [code for code in codes if code in observed_codes]
-        if not heatmap_options:
-            render_empty("No observed indicators are available for a correlation heatmap.")
+    with heatmap_tab:
+        st.subheader("Correlation heatmap (pairwise-complete)")
+        filtered_long = filter_frame(
+            long_frame,
+            relationship_selection,
+            basis=ctx.basis,
+        )
+        if filtered_long.is_empty() or "indicator_code" not in filtered_long.columns:
+            render_empty("No observations are available for a correlation heatmap.")
         else:
-            heatmap_label_map = dict(labels)
-            featured_heatmap = [
-                code
-                for code in (
-                    "CPI_INFLATION",
-                    "NOMINAL_INTEREST_RATE",
-                    "REAL_INTEREST_RATE",
-                    "EXACT_EX_POST_REAL_RATE",
-                    "GDP_REAL_GROWTH",
-                    "UNEMPLOYMENT_RATE",
-                    "EXCHANGE_RATE_EGP_USD",
-                    "GOV_BALANCE_GDP",
-                )
-                if code in heatmap_options
-            ]
-            if not featured_heatmap:
-                featured_heatmap = heatmap_options[:6]
-            heatmap_key = "relationship_heatmap_indicators"
-            state = st.session_state
-            if heatmap_key not in state:
-                state[heatmap_key] = featured_heatmap
+            observed_codes = {
+                str(value)
+                for value in filtered_long.filter(pl.col("value").is_not_null())[
+                    "indicator_code"
+                ].unique().to_list()
+            }
+            heatmap_options = [code for code in codes if code in observed_codes]
+            if not heatmap_options:
+                render_empty("No observed indicators are available for a correlation heatmap.")
             else:
-                current = state[heatmap_key]
-                if not isinstance(current, (list, tuple)):
+                heatmap_label_map = dict(labels)
+                featured_heatmap = [
+                    code
+                    for code in (
+                        "CPI_INFLATION",
+                        "NOMINAL_INTEREST_RATE",
+                        "REAL_INTEREST_RATE",
+                        "EXACT_EX_POST_REAL_RATE",
+                        "GDP_REAL_GROWTH",
+                        "UNEMPLOYMENT_RATE",
+                        "EXCHANGE_RATE_EGP_USD",
+                        "GOV_BALANCE_GDP",
+                    )
+                    if code in heatmap_options
+                ]
+                if not featured_heatmap:
+                    featured_heatmap = heatmap_options[:6]
+                heatmap_key = "relationship_heatmap_indicators"
+                state = st.session_state
+                if heatmap_key not in state:
                     state[heatmap_key] = featured_heatmap
                 else:
-                    kept = [code for code in current if code in heatmap_options]
-                    if kept != list(current):
-                        if not kept and list(current):
-                            kept = featured_heatmap
-                        state[heatmap_key] = kept
-            heatmap_codes = st.multiselect(
-                "Indicators in correlation heatmap",
-                options=heatmap_options,
-                format_func=lambda code: f"{heatmap_label_map.get(code, code)} ({code})",
-                key=heatmap_key,
-                help=(
-                    "Page-level slicer for the correlation heatmap. Correlations are "
-                    "pairwise-complete Pearson correlations on the current basis and filters."
-                ),
-            )
-            heatmap_codes = [str(code) for code in heatmap_codes]
-            if not heatmap_codes:
-                render_empty("Select at least one indicator to draw the correlation heatmap.")
-            else:
-                matrix = correlation_matrix(
-                    filtered_long,
-                    heatmap_codes,
-                )
-                render_chart(
-                    heatmap_figure(
-                        matrix,
-                        labels=heatmap_label_map,
-                        title="Pairwise-complete Pearson correlation matrix",
-                        height=max(320, 42 * len(heatmap_codes) + 160),
+                    current = state[heatmap_key]
+                    if not isinstance(current, (list, tuple)):
+                        state[heatmap_key] = featured_heatmap
+                    else:
+                        kept = [code for code in current if code in heatmap_options]
+                        if kept != list(current):
+                            if not kept and list(current):
+                                kept = featured_heatmap
+                            state[heatmap_key] = kept
+                heatmap_codes = st.multiselect(
+                    "Indicators in correlation heatmap",
+                    options=heatmap_options,
+                    format_func=lambda code: f"{heatmap_label_map.get(code, code)} ({code})",
+                    key=heatmap_key,
+                    help=(
+                        "Page-level slicer for the correlation heatmap. Correlations are "
+                        "pairwise-complete Pearson correlations on the current basis and filters."
                     ),
-                    key="relationship_correlation_heatmap_chart",
+                )
+                heatmap_codes = [str(code) for code in heatmap_codes]
+                if not heatmap_codes:
+                    render_empty("Select at least one indicator to draw the correlation heatmap.")
+                else:
+                    matrix = correlation_matrix(
+                        filtered_long,
+                        heatmap_codes,
+                    )
+                    render_chart(
+                        heatmap_figure(
+                            matrix,
+                            labels=heatmap_label_map,
+                            title="Pairwise-complete Pearson correlation matrix",
+                            height=max(320, 42 * len(heatmap_codes) + 160),
+                        ),
+                        key="relationship_correlation_heatmap_chart",
+                    )
+                    st.caption(
+                        "Values range from -1 to +1; blank cells indicate no overlapping "
+                        "pairwise-complete observations (never zero). Heatmap colours are descriptive."
+                    )
+
+    with rolling_tab:
+        st.subheader("Rolling correlation")
+        if result.paired_observation_count >= 3:
+            rolling_window = st.selectbox(
+                "Rolling window (paired periods)",
+                options=[3, 5, 8],
+                index=0,
+                key="relationship_rolling_window",
+                help="Full windows only; partial windows are never filled.",
+            )
+            window = int(rolling_window)
+            rolling_frame = rolling_pair_correlation(result.pairs, window=window)
+            if rolling_frame.is_empty() or rolling_frame["rolling_correlation"].drop_nulls().is_empty():
+                render_empty(
+                    f"Need at least {window} paired observations for a rolling correlation; "
+                    f"{result.paired_observation_count} paired observation(s) available."
+                )
+            else:
+                render_chart(
+                    rolling_correlation_figure(
+                        rolling_frame,
+                        window=window,
+                        height=300,
+                    ),
+                    key="relationship_rolling_correlation_chart",
                 )
                 st.caption(
-                    "Values range from -1 to +1; blank cells indicate no overlapping "
-                    "pairwise-complete observations (never zero). Heatmap colours are descriptive."
+                    f"Rolling Pearson correlation over full windows of {window} paired observation(s); "
+                    "partial windows are not shown."
                 )
-
-    st.subheader("Correlation | N paired observations | Missingness / source resolution")
-    st.caption(
-        f"**Paired N:** {result.paired_observation_count} · "
-        f"**Pearson r:** {f'{result.correlation:.4f}' if result.correlation is not None else '— (needs N ≥ 2 and non-zero variance)'} · "
-        f"**X:** {result.x_observation_count} observed, {result.unpaired_x} unpaired, "
-        f"{result.x_missing_values} explicit null value(s) · "
-        f"**Y:** {result.y_observation_count} observed, {result.unpaired_y} unpaired, "
-        f"{result.y_missing_values} explicit null value(s)"
-    )
-    st.caption(
-        f"X sources: {_source_list(data, result.sources_x)} · latest vintage "
-        f"{format_date(result.latest_vintage_x)}  \n"
-        f"Y sources: {_source_list(data, result.sources_y)} · latest vintage "
-        f"{format_date(result.latest_vintage_y)}"
-    )
-    st.caption(
-        f"Missingness treatment: `{result.missingness_treatment}` · "
-        f"Source resolution: `{result.source_resolution}` · "
-        f"Frequency: {FREQUENCY_LABELS.get(result.freq, result.freq)} · "
-        f"Basis: {BASIS_LABELS.get(result.calendar_basis, result.calendar_basis)}"
-    )
-    st.caption(
-        "Pairs are joined on the full time identity "
-        "(period_start, period_end, freq, calendar_basis, fiscal_year, is_forecast) and "
-        "pairwise-complete observations only. Missing periods are never interpolated or "
-        "forward-filled; calendar and fiscal periods are never joined by year alone."
-    )
-    if result.paired_observation_count == 0:
-        st.warning(
-            "No paired observations exist for this selection. Check the frequency, calendar "
-            "basis, date range and actual/forecast mode; calendar and fiscal periods are not "
-            "merged to create pairs."
-        )
-
-    st.subheader("Rolling correlation")
-    if result.paired_observation_count >= 3:
-        rolling_window = st.selectbox(
-            "Rolling window (paired periods)",
-            options=[3, 5, 8],
-            index=0,
-            key="relationship_rolling_window",
-            help="Full windows only; partial windows are never filled.",
-        )
-        window = int(rolling_window)
-        rolling_frame = rolling_pair_correlation(result.pairs, window=window)
-        if rolling_frame.is_empty() or rolling_frame["rolling_correlation"].drop_nulls().is_empty():
-            render_empty(
-                f"Need at least {window} paired observations for a rolling correlation; "
-                f"{result.paired_observation_count} paired observation(s) available."
-            )
         else:
-            render_chart(
-                rolling_correlation_figure(
-                    rolling_frame,
-                    window=window,
-                    height=300,
-                ),
-                key="relationship_rolling_correlation_chart",
+            render_empty(
+                "At least 3 paired observations are required for a rolling correlation "
+                f"(currently {result.paired_observation_count})."
             )
-            st.caption(
-                f"Rolling Pearson correlation over full windows of {window} paired observation(s); "
-                "partial windows are not shown."
-            )
-    else:
-        render_empty(
-            "At least 3 paired observations are required for a rolling correlation "
-            f"(currently {result.paired_observation_count})."
-        )
 
     _stored_outputs(data, ctx)
     render_quality_and_provenance(ctx, data)

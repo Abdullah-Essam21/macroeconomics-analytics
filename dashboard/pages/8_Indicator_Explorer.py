@@ -102,6 +102,16 @@ def main() -> None:
     all_codes = tuple(sorted(data.indicators.indicators))
     ctx = build_filter_context(data, selection, default_codes=all_codes)
 
+    render_page_header(
+        data,
+        ctx,
+        title="Indicator Explorer",
+        subtitle=(
+            "Analysis tool · choose indicators and a chart type to explore any published "
+            "macro series on one calendar basis without interpolation"
+        ),
+    )
+
     slicer_left, slicer_right = st.columns([1, 2])
     with slicer_left:
         ctx = render_page_year_slicer(ctx, key="indicator_explorer")
@@ -122,16 +132,6 @@ def main() -> None:
             ),
         )
     selected = list(selected_codes)
-
-    render_page_header(
-        data,
-        ctx,
-        title="Indicator Explorer",
-        subtitle=(
-            "Choose indicators and a chart type to explore any published macro series on "
-            "one calendar basis without interpolation"
-        ),
-    )
 
     chart_type_label = st.selectbox(
         "Chart type",
